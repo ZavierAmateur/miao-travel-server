@@ -101,7 +101,14 @@ BOOTSTRAP_CLOUD_SAVE_ENABLED=true \
 npm run bootstrap:publish:wechat
 ```
 
-可选变量：`BOOTSTRAP_MAINTENANCE_MESSAGE`、`BOOTSTRAP_MINIMUM_CLIENT_VERSION`、`BOOTSTRAP_LATEST_CLIENT_VERSION`。版本必须为三段非负安全整数，最低版本不能高于最新版本；两个字段均可显式设置为空字符串。先用 `npm run bootstrap:publish:wechat -- --dry-run` 只读预览（不创建集合、不写配置），确认新包已可获取后再发布。命令不会输出 CloudBase API Key；不要把 `.env.wechat.local` 或命令行凭据提交到 Git。
+可选变量为 `BOOTSTRAP_MAINTENANCE_MESSAGE`。用 `npm run bootstrap:publish:wechat -- --dry-run` 先预览要发布的维护和云存档开关配置。
+
+部署移除自建版本控制的后端后，用下列命令先预览、再清理 `remote_configs/bootstrap` 的两个旧版本字段。清理不操作玩家存档或其他配置字段。
+
+```bash
+npm run bootstrap:publish:wechat -- --remove-version-fields --dry-run
+BOOTSTRAP_CONFIG_CONFIRM=PUBLISH npm run bootstrap:publish:wechat -- --remove-version-fields
+```
 
 ## 8. 玩家头像昵称资料
 

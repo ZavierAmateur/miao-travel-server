@@ -1,4 +1,3 @@
-import { AdminProjectSettingsService } from "./domain/config/AdminProjectSettingsService.js";
 import { CAMPAIGN_SAVE_POLICY } from "./domain/save/CampaignSavePolicy.js";
 import { buildApp } from "./app.js";
 import { assertPersistenceReady, loadConfig } from "./config/AppConfig.js";
@@ -66,9 +65,6 @@ const adminAuthService = adminAuthConfig.enabled
       audits: persistence.adminAudits,
     })
   : undefined;
-const adminProjectSettingsService = adminAuthService
-  ? new AdminProjectSettingsService({ auth: adminAuthService, repository: persistence.bootstrapConfigs, audits: persistence.adminAudits })
-  : undefined;
 const adminLeaderboardService = adminAuthService
   ? new AdminLeaderboardService({ auth: adminAuthService, leaderboard: persistence.levelLeaderboard })
   : undefined;
@@ -116,7 +112,6 @@ const app = buildApp({
   playerProfileService,
   announcementService,
   ...(adminAuthService && adminErrorLogService ? { adminAuthService, adminAuthConfig, adminErrorLogService } : {}),
-  ...(adminProjectSettingsService ? { adminProjectSettingsService } : {}),
   ...(adminPlayerService ? { adminPlayerService } : {}),
   ...(adminLeaderboardService ? { adminLeaderboardService } : {}),
   ...(adminFileService ? { adminFileService } : {}),

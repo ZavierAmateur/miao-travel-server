@@ -51,6 +51,7 @@ export interface CloudBaseCollectionReference {
 export interface CloudBaseDatabase {
   readonly command: CloudBaseCommand & {
     lt(value: string | number): unknown;
+    remove?(): unknown;
   };
   RegExp(options: { readonly regexp: string; readonly options?: string }): unknown;
   collection(name: string): CloudBaseCollectionReference;

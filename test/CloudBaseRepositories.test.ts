@@ -274,7 +274,6 @@ describe("CloudBaseBootstrapConfigRepository", () => {
       revision: 4,
       maintenanceEnabled: false,
       maintenanceMessage: "",
-      minimumClientVersion: "3.4.2",
       cloudSaveEnabled: true,
       updatedAt: 2_000,
       updatedBy: "operator",

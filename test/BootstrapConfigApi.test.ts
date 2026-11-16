@@ -50,8 +50,6 @@ describe("GET /v1/bootstrap-config", () => {
       data: {
         configRevision: 0,
         maintenance: { enabled: false, message: "" },
-        minimumClientVersion: "",
-        latestClientVersion: "",
         features: { cloudSaveEnabled: true },
         cacheTtlSeconds: 300,
       },
@@ -59,15 +57,17 @@ describe("GET /v1/bootstrap-config", () => {
   });
 
   it("返回持久化开关且匹配 ETag 时响应 304", async () => {
-    const repository = new InMemoryBootstrapConfigRepository({
+    const legacyConfig = {
       revision: 7,
       maintenanceEnabled: true,
       maintenanceMessage: "云服务维护中，本地游戏不受影响",
-      minimumClientVersion: "3.4.2",
+      minimumClientVersion: "obsolete",
+      latestClientVersion: "obsolete",
       cloudSaveEnabled: false,
       updatedAt: 1_000,
       updatedBy: "acceptance",
-    });
+    };
+    const repository = new InMemoryBootstrapConfigRepository(legacyConfig);
     const app = buildApp({
       config,
       bootstrapConfigService: new BootstrapConfigService(repository),
@@ -80,8 +80,6 @@ describe("GET /v1/bootstrap-config", () => {
     expect(first.json<{ data: object }>().data).toEqual({
       configRevision: 7,
       maintenance: { enabled: true, message: "云服务维护中，本地游戏不受影响" },
-      minimumClientVersion: "3.4.2",
-      latestClientVersion: "",
       features: { cloudSaveEnabled: false },
       cacheTtlSeconds: 300,
     });

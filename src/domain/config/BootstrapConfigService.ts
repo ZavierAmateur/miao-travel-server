@@ -33,8 +33,6 @@ export class BootstrapConfigService {
         enabled: config.maintenanceEnabled,
         message: config.maintenanceMessage,
       },
-      minimumClientVersion: config.minimumClientVersion,
-      latestClientVersion: config.latestClientVersion ?? "",
       features: {
         cloudSaveEnabled: config.cloudSaveEnabled,
       },

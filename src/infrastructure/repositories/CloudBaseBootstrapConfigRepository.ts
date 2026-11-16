@@ -38,6 +38,16 @@ export class CloudBaseBootstrapConfigRepository implements BootstrapConfigReposi
     }
   }
 
+  /** 退役版本门槛时仅移除指定字段，保留维护和云存档配置。 */
+  async removeLegacyVersionFields(expectedRevision: number, remove: () => unknown): Promise<boolean> {
+    const result = await this.collection.where({ _id: BOOTSTRAP_CONFIG_DOCUMENT_ID, revision: expectedRevision }).update({
+      revision: expectedRevision + 1,
+      minimumClientVersion: remove(),
+      latestClientVersion: remove(),
+    });
+    return result.updated === 1;
+  }
+
   async save(config: BootstrapConfigRecord): Promise<void> {
     await this.collection.doc(BOOTSTRAP_CONFIG_DOCUMENT_ID).set(validateBootstrapConfigRecord(config));
   }
