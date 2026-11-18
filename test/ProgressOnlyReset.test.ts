@@ -5,7 +5,7 @@ import {CloudBaseCloudSaveRepository} from "../src/infrastructure/repositories/C
 import {validateCloudSaveInput,stableStringify} from "../src/domain/save/CloudSaveValidation.js";
 import type {CloudSaveRecord} from "../src/domain/save/CloudSave.js";
 import type {CloudBaseDatabase, CloudBaseQueryReference} from "../src/infrastructure/persistence/CloudBaseDatabase.js";
-const version="rhythm80-20261106",generation="mixed99-20261105";
+const version="rhythm75-20261113",generation="mixed99-20261105";
 function record(id="p"):CloudSaveRecord {
  const save={generation,version:"1",serialized:1 as const,time:20,modules:{user:{level:45,levelMaxProgress:4,winnerStreakCount:9,gold:123,energy:7,energyTimer:80,totalPlayCount:120,animals:[{id:50109,using:1}],adFreeCount:3,totalRechargeAmount:58,unknownAsset:{a:[1,2]}},collection:{cards:[4,5]},task:{done:[1]},futureModule:{value:99}}};
  const snap={revision:7,clientVersion:"1",clientSavedAt:20,serverSavedAt:30,hash:"old",sizeBytes:99,save};
@@ -25,7 +25,7 @@ describe("仅关卡进度迁移",()=>{
   const before=record(),original=structuredClone(before),plan=planProgressReset(before,1000);
   expect(plan.changed).toBe(true);expect(before).toEqual(original);
   for(const [old,next]of [[before,plan.record],[before.previous!,plan.record.previous!]] as const){
-   expect(next.save.modules.user).toMatchObject({level:6,levelMaxProgress:0,winnerStreakCount:0,levelProgressVersion:version});
+   expect(next.save.modules.user).toMatchObject({level:1,levelMaxProgress:0,winnerStreakCount:0,levelProgressVersion:version});
    expect(assetFingerprint(next.save)).toBe(assetFingerprint(old.save));
    const canonical=stableStringify(next.save);expect(next.hash).toBe(createHash("sha256").update(canonical).digest("hex"));expect(next.sizeBytes).toBe(Buffer.byteLength(canonical));
   }
@@ -35,7 +35,7 @@ describe("仅关卡进度迁移",()=>{
  });
  it("已玩新版本但previous仍旧时只修复previous，不能重置新进度",()=>{
   const before=record();Object.assign(before.save.modules.user!,{levelProgressVersion:version,level:23});
-  const plan=planProgressReset(before,1000);expect(plan.record.save).toEqual(before.save);expect(plan.record.previous?.save.modules.user).toMatchObject({level:6,levelProgressVersion:version});
+  const plan=planProgressReset(before,1000);expect(plan.record.save).toEqual(before.save);expect(plan.record.previous?.save.modules.user).toMatchObject({level:1,levelProgressVersion:version});
  });
  it("默认dry-run只备份和计算，不写云档或排行；205份分页无遗漏",async()=>{
   const {db,rows,touched}=database(Array.from({length:205},(_,i)=>record(`p${String(i).padStart(3,"0")}`)));const before=structuredClone(rows);const backups:unknown[]=[];
@@ -47,7 +47,7 @@ describe("仅关卡进度迁移",()=>{
   const backup=(entry:Record<string,unknown>)=>{backups.push(entry);if(entry.collection==="cloud_saves")expect(rows.cloud_saves!.get("p")!.revision).toBe(7);return Promise.resolve();};
   expect(await resetCampaignProgress(db,{...options,backup})).toMatchObject({updated:1,leaderboardUpdated:1,conflicts:0});
   expect(backups[0]).toMatchObject({collection:"cloud_saves",before:{previous:{save:{modules:{user:{gold:123}}}}}});
-  expect(rows.level_leaderboard!.get("p")).toMatchObject({level:6,nickName:"昵称",avatarUrl:"avatar",progressVersion:version});
+  expect(rows.level_leaderboard!.get("p")).toMatchObject({level:1,nickName:"昵称",avatarUrl:"avatar",progressVersion:version});
   Object.assign((rows.cloud_saves!.get("p")!.save as CloudSaveRecord["save"]).modules.user!,{level:19});
   expect(await resetCampaignProgress(db,{...options,backup:()=>Promise.resolve()})).toMatchObject({changed:0,updated:0,leaderboardUpdated:0});
   expect((rows.cloud_saves!.get("p")!.save as CloudSaveRecord["save"]).modules.user).toMatchObject({level:19});
@@ -72,7 +72,7 @@ it("reset→首次客户端上传→后台回滚保留多动物、额外属性�
  const rolled=await saves.rollbackPrevious({playerId:"p",expectedRevision:9,serverSavedAt:1300,auditKey:"asset-preservation"});
  expect(rolled.status).toBe("saved");
  const restored=(await saves.findByPlayerId("p"))!;
- expect(restored.save.modules.user).toMatchObject({level:6,levelProgressVersion:version,animals:(before.save.modules.user as Record<string,never>).animals});
+ expect(restored.save.modules.user).toMatchObject({level:1,levelProgressVersion:version,animals:(before.save.modules.user as Record<string,never>).animals});
  expect(assetFingerprint(restored.save)).toBe(assetFingerprint(before.save));
  expect(restored.previous?.save.modules.user).toMatchObject({level:7,levelProgressVersion:version});
  const canonical=stableStringify(restored.save);expect(restored.hash).toBe(createHash("sha256").update(canonical).digest("hex"));expect(restored.sizeBytes).toBe(Buffer.byteLength(canonical));
