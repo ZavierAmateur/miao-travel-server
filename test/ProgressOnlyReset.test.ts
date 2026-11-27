@@ -5,7 +5,7 @@ import {CloudBaseCloudSaveRepository} from "../src/infrastructure/repositories/C
 import {validateCloudSaveInput,stableStringify} from "../src/domain/save/CloudSaveValidation.js";
 import type {CloudSaveRecord} from "../src/domain/save/CloudSave.js";
 import type {CloudBaseDatabase, CloudBaseQueryReference} from "../src/infrastructure/persistence/CloudBaseDatabase.js";
-const version="rhythm75-20261113",generation="mixed99-20261105";
+const version="rhythm150-20261127",generation="mixed99-20261105";
 function record(id="p"):CloudSaveRecord {
  const save={generation,version:"1",serialized:1 as const,time:20,modules:{user:{level:45,levelMaxProgress:4,winnerStreakCount:9,gold:123,energy:7,energyTimer:80,totalPlayCount:120,animals:[{id:50109,using:1}],adFreeCount:3,totalRechargeAmount:58,unknownAsset:{a:[1,2]}},collection:{cards:[4,5]},task:{done:[1]},futureModule:{value:99}}};
  const snap={revision:7,clientVersion:"1",clientSavedAt:20,serverSavedAt:30,hash:"old",sizeBytes:99,save};

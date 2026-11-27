@@ -6,7 +6,7 @@ import {InMemoryCloudSaveRepository} from "../src/infrastructure/repositories/In
 import {InMemorySessionRepository} from "../src/infrastructure/repositories/InMemorySessionRepository.js";
 import {validateCloudSaveInput, stableStringify} from "../src/domain/save/CloudSaveValidation.js";
 import {LevelLeaderboardProjector} from "../src/domain/leaderboard/LevelLeaderboardProjector.js";
-const generation="mixed99-20261105", progressVersion="rhythm75-20261113", token="campaign-progress-token";
+const generation="mixed99-20261105", progressVersion="rhythm150-20261127", token="campaign-progress-token";
 function input(version: string | undefined = progressVersion, baseRevision=0) {
  return {baseRevision,clientVersion:"1",clientSavedAt:100,idempotencyKey:`progress-request-${baseRevision}`,save:{generation,version:"1",serialized:1 as const,time:100,modules:{user:{level:6,gold:25,...(version===undefined?{}:{levelProgressVersion:version})}}}};
 }
@@ -77,7 +77,7 @@ it("同一账号保存第1至100关进度，金币、宠物及道具在每次读
 
   for (const [baseRevision, level] of [1, 75, 100].entries()) {
     const request = input(progressVersion, baseRevision);
-    const user = { level, levelProgressVersion: "rhythm75-20261113", ...assets };
+    const user = { level, levelProgressVersion: "rhythm150-20261127", ...assets };
     request.save.modules.user = user;
 
     await expect(service.put(authorization, request)).resolves.toMatchObject({ revision: baseRevision + 1 });
@@ -85,4 +85,13 @@ it("同一账号保存第1至100关进度，金币、宠物及道具在每次读
     expect(loaded.revision).toBe(baseRevision + 1);
     expect(loaded.save?.modules.user).toEqual(user);
   }
+});
+
+
+describe("150关统一进度重置",()=>{
+ it("只更新进度版本并拒绝重置前客户端回写",async()=>{
+  expect(CAMPAIGN_SAVE_POLICY).toEqual({generation:"mixed99-20261105",progressVersion:"rhythm150-20261127",firstPlayableLevel:1});
+  const {service}=await setup();
+  await expect(service.put(`Bearer ${token}`,input("rhythm75-20261113"))).rejects.toMatchObject({code:"SAVE_PROGRESS_VERSION_MISMATCH"});
+ });
 });
