@@ -8,6 +8,7 @@ import type { PlatformAuthGateway, PlatformLoginCode } from "../../platform/Plat
 export interface PlatformLoginResult {
   readonly token: string;
   readonly playerId: string;
+  readonly openId: string;
   readonly isNew: boolean;
   readonly isBanned: boolean;
   readonly banReason: string;
@@ -82,6 +83,7 @@ export class PlatformLoginService {
     return {
       token,
       playerId: storedPlayer.id,
+      openId: identity.openId,
       isNew: !existing,
       isBanned: isPlayerBanActive(storedPlayer, now),
       banReason: isPlayerBanActive(storedPlayer, now) ? storedPlayer.banReason ?? "" : "",

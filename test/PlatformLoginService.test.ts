@@ -48,8 +48,8 @@ describe("PlatformLoginService", () => {
     const first = await service.login({ code: "first-code" });
     const second = await service.login({ code: "second-code" });
 
-    expect(first).toMatchObject({ playerId: "player-1", isNew: true, token: "token-1" });
-    expect(second).toMatchObject({ playerId: "player-1", isNew: false, token: "token-2" });
+    expect(first).toMatchObject({ playerId: "player-1", openId: "open-1", isNew: true, token: "token-1" });
+    expect(second).toMatchObject({ playerId: "player-1", openId: "open-1", isNew: false, token: "token-2" });
     const tokenHash = createHash("sha256").update("token-1").digest("hex");
     await expect(sessions.findByTokenHash(tokenHash)).resolves.toMatchObject({
       playerId: "player-1",

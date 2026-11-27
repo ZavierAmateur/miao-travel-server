@@ -69,6 +69,7 @@
 {
   "token": "自有会话 token",
   "playerId": "服务端玩家 ID",
+  "openId": "本次平台登录确认的当前用户 OpenID",
   "isNew": true,
   "isBanned": false,
   "banReason": "",
@@ -80,7 +81,7 @@
 }
 ```
 
-安全约束：响应不返回平台 openid、unionid、session_key 或 AppSecret；服务端仅保存平台身份和自有 token 的 SHA-256 哈希。`persistence` 仅表示仓储驱动，不包含数据库地址或凭据。
+安全约束：登录响应仅向当前用户返回本人的 `openId`，供微信好友榜精确识别；该字段不能用作登录凭证，业务接口仍必须校验 Bearer token。响应不返回 unionid、session_key 或 AppSecret；持久化仓储仍仅保存平台身份和自有 token 的 SHA-256 哈希。客户端可按应用和 playerId 缓存 OpenID，用于登录确认前展示上次排名，不授权上传或修改进度。`persistence` 仅表示仓储驱动，不包含数据库地址或凭据。
 
 生产环境的 `persistence` 值为 `cloudbase-http`；CloudBase 环境 ID、API Key、实例和数据库名均不通过业务接口返回。
 

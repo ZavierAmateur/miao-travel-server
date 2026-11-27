@@ -65,6 +65,7 @@ describe("POST /v1/auth/platform-login", () => {
       data: {
         token: "server-token",
         playerId: "player-1",
+        openId: "open-1",
         isNew: true,
         isBanned: false,
         banReason: "",
@@ -75,7 +76,8 @@ describe("POST /v1/auth/platform-login", () => {
         serverTime: 2_000,
       },
     });
-    expect(response.body).not.toContain("open-1");
+    expect(response.json<{ data: { openId: string } }>().data.openId).toBe("open-1");
+    expect(response.body).not.toContain(config.appSecret);
     expect(response.body).not.toContain("platform-session");
   });
 
