@@ -14,7 +14,7 @@ async function fixture(assets: PlayerAssets = initial) {
     apps.push(app);
     const token = (id = '10000002', platform = 'wechat') => app.jwt.sign({ playerId: id, platform });
     const get = () => app.inject({ method: 'GET', url: '/v1/assets', headers: { authorization: 'Bearer ' + token() } });
-    const start = (opId = randomUUID(), value = token(), levelId = '6') => app.inject({ method: 'POST', url: '/v1/runs/start', headers: { authorization: 'Bearer ' + value }, payload: { opId, levelId } });
+    const start = (opId: string = randomUUID(), value = token(), levelId = '6') => app.inject({ method: 'POST', url: '/v1/runs/start', headers: { authorization: 'Bearer ' + value }, payload: { opId, levelId } });
     return { players, app, token, get, start };
 }
 describe('card three protected recovery and energy debit', () => {
@@ -42,4 +42,6 @@ describe('card three protected recovery and energy debit', () => {
         expect((await f.app.inject({ method: 'POST', url: '/v1/runs/start', headers: { authorization: 'Bearer ' + f.token() }, payload })).statusCode).toBe(400);
     } expect((await f.start(randomUUID(), f.app.jwt.sign({ playerId: '10000002', platform: 'wechat', exp: 1 }))).statusCode).toBe(401); });
     it('missing player, database failure and exhausted write contention are not insufficient energy', async () => { const f = await fixture(); expect((await f.start(randomUUID(), f.token('10000009'))).statusCode).toBe(500); vi.spyOn(f.players, 'updateEnergyIfUnchanged').mockResolvedValue(false); expect((await f.start()).statusCode).toBe(500); vi.spyOn(f.players, 'getByPlayerId').mockRejectedValue(Error('database unavailable')); expect((await f.get()).statusCode).toBe(500); });
+    it('normalizes UUID case so a textual case change cannot debit the same operation twice',async()=>{const f=await fixture(),op=randomUUID();await f.start(op.toUpperCase());expect((await f.start(op.toLowerCase())).json<{energy:number}>().energy).toBe(9);});
+
 });

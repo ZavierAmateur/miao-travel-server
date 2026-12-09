@@ -20,7 +20,7 @@ export function registerRunRoutes(app: FastifyInstance, players: PlayersStore, n
         if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['opId', 'levelId'].includes(k)) || Object.keys(request.query ?? {}).length || typeof body.opId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.opId) || typeof body.levelId !== 'string' || !body.levelId.trim() || body.levelId.length > 64)
             return reply.code(400).send({ code: 'REQUEST_INVALID' });
         try {
-            return { ...energyFields(await energy.start(identity.playerId, identity.platform, body.opId)), cost: 1 };
+            return { ...energyFields(await energy.start(identity.playerId, identity.platform, body.opId.toLowerCase())), cost: 1 };
         }
         catch (error) {
             if (error instanceof EnergyError && error.code === 'INSUFFICIENT_ENERGY' && error.assets)
