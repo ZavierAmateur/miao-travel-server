@@ -25,7 +25,7 @@ const app = await buildLoginApp({
   jwtSecret: config.jwtSecret,
   logger: true,
   players: database
-    ? new CloudBasePlayers(database.collection(config.collection), database.command.exists?.(false))
+    ? new CloudBasePlayers(database.collection(config.collection), database.command.exists?.(false), database.command)
     : new MemoryPlayers(),
   providers: {
     wechat: createWechatProvider({

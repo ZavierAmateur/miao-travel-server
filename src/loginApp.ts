@@ -1,3 +1,4 @@
+import { registerRunRoutes } from "./routes/runRoutes.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import jwt from "@fastify/jwt";
 import { registerAssetsRoutes } from "./routes/assetsRoutes.js";
@@ -34,11 +35,12 @@ export async function buildLoginApp(
     reply.send({
       status: "ok",
       service: "miao-user-rebuild",
-      capabilities: ["login", "assets"],
+      capabilities: ["login", "assets", "energy-start"],
     }),
   );
   registerAuthRoutes(app, options);
-  registerAssetsRoutes(app, options.players);
+  registerAssetsRoutes(app, options.players, options.now);
+  registerRunRoutes(app, options.players, options.now);
   await app.ready();
   return app;
 }

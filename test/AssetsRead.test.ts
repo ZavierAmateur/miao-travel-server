@@ -71,8 +71,8 @@ describe("card two asset read", () => {
     expect(responses.every(r => JSON.stringify(r.json()) === JSON.stringify(initial))).toBe(true);
     expect(f.writes()).toBe(1); expect(f.rows.size).toBe(2);
   });
-  it("reads existing zero and partial energy without recovery or any write", async () => {
-    const f = await fixture(), assets = { coins: 0, energy: 6, energyMax: 10, energyRecoverAt: 1000 };
+  it("reads existing zero and not-yet-due partial energy without any write", async () => {
+    const f = await fixture(), assets = { coins: 0, energy: 6, energyMax: 10, energyRecoverAt: Date.now() + 300000 };
     f.rows.get("wx-row")!.assets = assets;
     const response = await f.get(); expect(response.statusCode).toBe(200); expect(response.json()).toEqual(assets);
     expect(f.writes()).toBe(0); expect(f.rows.get("wx-row")!.assets).toEqual(assets);

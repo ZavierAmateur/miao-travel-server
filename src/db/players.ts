@@ -11,6 +11,7 @@ export interface PlayerDoc {
   createdAt: number;
   lastLoginAt: number;
   assets?: unknown;
+  recentOps?: string[];
 }
 export const PLAYER_ID_COUNTER = "_player_id_counter";
 export function isNumericPlayerId(value: unknown): value is string {
@@ -22,6 +23,7 @@ export interface PlayersStore {
   getById(id: string): Promise<PlayerDoc | undefined>;
   getByPlayerId(playerId: string, platform: LoginPlatform): Promise<PlayerDoc | undefined>;
   initializeAssetsIfMissing(id: string): Promise<boolean>;
+  updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean>;
   create(player: PlayerDoc): Promise<void>;
   updateLastLogin(id: string, time: number): Promise<void>;
 }
@@ -40,7 +42,7 @@ export function isDuplicateKey(error: unknown): boolean {
   );
 }
 export class CloudBasePlayers implements PlayersStore {
-  constructor(private readonly collection: CloudBaseCollectionReference, private readonly missingFieldQuery?: unknown) {}
+  constructor(private readonly collection: CloudBaseCollectionReference, private readonly missingFieldQuery?: unknown, private readonly commands?: {neq?(value: unknown): unknown; push?(value: unknown): unknown}) {}
   async allocatePlayerId(): Promise<string> {
     for (let attempt = 0; attempt < 64; attempt++) {
       const row = await this.getById(PLAYER_ID_COUNTER) as unknown as { value: unknown } | undefined;
@@ -96,6 +98,17 @@ export class CloudBasePlayers implements PlayersStore {
     if (result.updated !== 0 && result.updated !== 1) throw new Error("ASSET_INITIALIZATION_INVALID");
     return result.updated === 1;
   }
+  async updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean> {
+    if (next.energy < 0 || next.energy > 10) throw new Error("ENERGY_INVALID");
+    if (opId && (!this.commands?.neq || !this.commands?.push)) throw new Error("ENERGY_COMMANDS_UNAVAILABLE");
+    const filter = {_id: id, "assets.energy": before.energy, "assets.energyRecoverAt": before.energyRecoverAt,
+      ...(opId ? {recentOps: this.commands!.neq!(opId)} : {})};
+    const patch = {"assets.energy": next.energy, "assets.energyRecoverAt": next.energyRecoverAt,
+      ...(opId ? {recentOps: this.commands!.push!({each: [opId], slice: -8})} : {})};
+    const result = await this.collection.where(filter).update(patch);
+    if (result.updated !== 0 && result.updated !== 1) throw new Error("ENERGY_UPDATE_INVALID");
+    return result.updated === 1;
+  }
   async create(player: PlayerDoc): Promise<void> {
     await this.collection.add(player);
   }
@@ -133,6 +146,14 @@ export class MemoryPlayers implements PlayersStore {
     const row = this.rows.get(id);
     if (!row || Object.hasOwn(row, "assets")) return Promise.resolve(false);
     row.assets = { coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0 };
+    return Promise.resolve(true);
+  }
+  updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean> {
+    const row = this.rows.get(id), current = row?.assets as PlayerAssets | undefined;
+    if (!row || !current || current.energy !== before.energy || current.energyRecoverAt !== before.energyRecoverAt || (opId && row.recentOps?.includes(opId))) return Promise.resolve(false);
+    if (next.energy < 0 || next.energy > 10) return Promise.reject(new Error("ENERGY_INVALID"));
+    row.assets = {...current, energy: next.energy, energyRecoverAt: next.energyRecoverAt};
+    if (opId) row.recentOps = [...(row.recentOps ?? []), opId].slice(-8);
     return Promise.resolve(true);
   }
   create(player: PlayerDoc): Promise<void> {
