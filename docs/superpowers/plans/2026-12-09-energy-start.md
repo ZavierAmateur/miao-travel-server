@@ -25,4 +25,4 @@
 - [x] 只更新已授权独立服务并保持1–1/env，线上探针通过；微信构建、现有批准PNG测试压缩、编译模块检查、普通预览二维码。
 - [x] 记录9条+4类自动+真实库结果；手机必验1/2/3/4/9均待用户确认。Expected: 可扫码验收，不把脚本验证写成手机通过。
 
-- [ ] User phone acceptance: criteria 1/2/4/9 remain pending; criterion3 passed by user report; engineering checks do not count as device acceptance.
+- [ ] User phone acceptance: criteria 2/4/9 remain pending; criteria1/3 passed by user report; engineering checks do not count as device acceptance.
