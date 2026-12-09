@@ -17,6 +17,7 @@ export interface CloudBaseUpdateResult extends CloudBaseResult {
 }
 
 export interface CloudBaseCommand {
+  exists?(value: boolean): unknown;
   set(value: unknown): unknown;
 }
 

@@ -1,13 +1,14 @@
 import cloudbase from "@cloudbase/js-sdk";
 import { randomUUID, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
-import { CloudBasePlayers, isDuplicateKey } from "../src/db/players.js";
+import { CloudBasePlayers, isDuplicateKey, PLAYER_ID_COUNTER, isNumericPlayerId } from "../src/db/players.js";
 import {
   isMissingDocument,
   isMissingCollection,
 } from "../src/infrastructure/persistence/CloudBaseErrors.js";
 import { hashPlatformIdentity } from "../src/infrastructure/persistence/IdentityHash.js";
 import { buildLoginApp } from "../src/loginApp.js";
+import type { CloudBaseCollectionReference } from "../src/infrastructure/persistence/CloudBaseDatabase.js";
 import type { CloudBaseDatabase } from "../src/infrastructure/persistence/CloudBaseDatabase.js";
 
 const collectionName = "rebuild_miao_players";
@@ -42,8 +43,7 @@ if (!process.argv.includes("--apply")) {
       instance: env.CLOUDBASE_DATABASE_INSTANCE,
       database: env.CLOUDBASE_DATABASE_NAME,
     }) as CloudBaseDatabase;
-  const collection = database.collection(collectionName),
-    store = new CloudBasePlayers(collection);
+  const collection = database.collection(collectionName);
   const probe = "login-probe-" + randomUUID(),
     identity = {
       platform: "wechat" as const,
@@ -55,6 +55,22 @@ if (!process.argv.includes("--apply")) {
       ...identity,
       openId: probe + "-duplicate",
     });
+  const counterProbe = probe + "-counter";
+  const legacyId = hashPlatformIdentity({ ...identity, openId: probe + "-legacy" });
+  // Rewrite only the counter document key in this test adapter, not production.
+  // Real CloudBase operations run unchanged; the real sequence/first number is untouched.
+  const mapCounter = (data: object): object => {
+    const value = data as Record<string, unknown>;
+    return value._id === PLAYER_ID_COUNTER ? { ...value, _id: counterProbe } : data;
+  };
+  const probeCollection: CloudBaseCollectionReference = {
+    add: (data: object) => collection.add(mapCounter(data)),
+    doc: (id: string) => collection.doc(id === PLAYER_ID_COUNTER ? counterProbe : id),
+    where: (query: object) => collection.where(mapCounter(query)),
+    aggregate: () => collection.aggregate(),
+  };
+  if (!database.command.exists) throw new Error("CloudBase exists query unavailable");
+  const store = new CloudBasePlayers(probeCollection, database.command.exists(false));
   const report: Record<string, unknown> = {
     collection: collectionName,
     probeId: probe,
@@ -118,7 +134,7 @@ if (!process.argv.includes("--apply")) {
         wechat: {
           platform: "wechat",
           appId: identity.appId,
-          resolve: () => Promise.resolve({ openId: identity.openId }),
+          resolve: (code: string) => Promise.resolve({ openId: code === "probe-legacy" ? probe + "-legacy" : identity.openId }),
         },
       },
     });
@@ -161,6 +177,26 @@ if (!process.argv.includes("--apply")) {
     assert.equal("assets" in saved, false);
     assert.equal("energy" in saved, false);
     checks.identityOnly = { passed: true };
+    const truePlayerId = replies[0].json<{ playerId: string }>().playerId;
+    assert.ok(isNumericPlayerId(truePlayerId));
+    assert.notEqual(truePlayerId, "10000001");
+    assert.equal(saved?.playerId, truePlayerId);
+    const secondStore = new CloudBasePlayers(probeCollection, database.command.exists(false));
+    const allocated = await Promise.all(Array.from({ length: 8 }, (_, index) => (index % 2 ? store : secondStore).allocatePlayerId()));
+    assert.equal(new Set(allocated).size, allocated.length);
+    assert.ok(allocated.every(value => isNumericPlayerId(value) && Number(value) >= 10000002));
+    assert.ok(!allocated.includes(truePlayerId));
+    checks.numericPlayerIds = { passed: true, playerId: truePlayerId, uniqueConcurrentAllocations: allocated.length, reservedFirstNumberSkipped: true, realCounterTouched: false };
+    await store.create({ _id: legacyId, ...identity, openId: probe + "-legacy", createdAt: 123, lastLoginAt: 123 });
+    const legacyApp = app;
+    const legacyReplies = await Promise.all([0, 1].map(() => legacyApp.inject({ method: "POST", url: "/v1/auth/login", payload: { platform: "wechat", code: "probe-legacy" } })));
+    assert.deepEqual(legacyReplies.map(reply => reply.statusCode), [200, 200]);
+    const legacyIds = legacyReplies.map(reply => reply.json<{ playerId: string }>().playerId);
+    assert.equal(new Set(legacyIds).size, 1);
+    assert.ok(isNumericPlayerId(legacyIds[0]));
+    assert.equal((await store.getById(legacyId))?.createdAt, 123);
+    checks.existingTestIdentityAssignment = { passed: true, playerId: legacyIds[0], concurrentStable: true };
+
     report.passed = true;
   } catch (error) {
     report.passed = false;
@@ -174,6 +210,8 @@ if (!process.argv.includes("--apply")) {
     const cleanup = await Promise.allSettled([
       collection.doc(id).remove(),
       collection.doc(duplicateId).remove(),
+      collection.doc(legacyId).remove(),
+      collection.doc(counterProbe).remove(),
     ]);
     const cleanupPassed = cleanup.map(
       (result) =>

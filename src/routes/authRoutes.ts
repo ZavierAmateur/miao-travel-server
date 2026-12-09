@@ -6,6 +6,7 @@ import {
 } from "../auth/IdentityProvider.js";
 import {
   isDuplicateKey,
+  isNumericPlayerId,
   type PlayersStore,
   type PlayerDoc,
 } from "../db/players.js";
@@ -42,34 +43,44 @@ export function registerAuthRoutes(
       if (typeof openId !== "string" || !openId.trim())
         throw new IdentityError("AUTH_NO_IDENTITY", "MISSING_OPENID");
       const identity = { platform, appId: provider.appId, openId };
-      const playerId = hashPlatformIdentity(identity);
+      const identityId = hashPlatformIdentity(identity);
       const same = (player: PlayerDoc | undefined) =>
         player &&
-        player._id === playerId &&
+        player._id === identityId &&
         player.platform === platform &&
         player.appId === provider.appId &&
         player.openId === openId;
-      let player = await options.players.getById(playerId);
+      let player = await options.players.getById(identityId);
       const time = now();
       let isNew = false;
       if (!player) {
         try {
-          await options.players.create({
-            _id: playerId,
+          player = {
+            _id: identityId,
+            playerId: await options.players.allocatePlayerId(),
             ...identity,
             createdAt: time,
             lastLoginAt: time,
-          });
+          };
+          await options.players.create(player);
           isNew = true;
         } catch (error) {
           if (!isDuplicateKey(error)) throw error;
-          player = await options.players.getById(playerId);
+          player = await options.players.getById(identityId);
           if (!same(player))
             throw new IdentityError("INTERNAL", "IDENTITY_CONFLICT");
         }
       } else if (!same(player))
         throw new IdentityError("INTERNAL", "IDENTITY_CONFLICT");
-      if (!isNew) await options.players.updateLastLogin(playerId, time);
+      if (!player) throw new IdentityError("INTERNAL", "PLAYER_NOT_FOUND");
+      if (player.playerId === undefined) {
+        const allocated = await options.players.allocatePlayerId();
+        if (await options.players.assignPlayerIdIfMissing(identityId, allocated)) player = { ...player, playerId: allocated };
+        else player = await options.players.getById(identityId);
+      }
+      if (!same(player) || !isNumericPlayerId(player?.playerId)) throw new IdentityError("INTERNAL", "PLAYER_ID_INVALID");
+      const playerId = player.playerId;
+      if (!isNew) await options.players.updateLastLogin(identityId, time);
       const issuedAt = Math.floor(time / 1000),
         expires = issuedAt + 7 * 86400;
       const token = await reply.jwtSign({

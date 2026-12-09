@@ -34,7 +34,7 @@
 
 这些起点不含 system 用户钱包改造提交，但仍带有更早的登录/存档实现。新工作区不是空项目；第一阶段必须切断新登录与旧账号恢复、旧云档及旧钱包入口的调用关系，不能把旧链路包装一下继续使用。
 
-后台先预留分支，第一阶段不修改后台产品功能。第一阶段 playerId 与后台旧八位 ID 限制的适配，留到后台接入新用户查询时处理。
+后台先预留分支，第一阶段不修改后台产品功能。playerId 沿用用户要求的8位数字，后台功能仍留待后续接入。
 
 ## 4. 总规则
 
@@ -103,13 +103,13 @@ POST /v1/auth/login，JSON 请求为 {platform: "wechat" | "douyin", code: strin
 
 ### 一个身份集合与注册
 
-逻辑集合为 players；开发环境物理集合采用 rebuild_miao_players，与旧数据隔离。记录字段仅为：_id、platform、appId、openId、createdAt、lastLoginAt。
+逻辑集合为 players；开发环境物理集合采用 rebuild_miao_players，与旧数据隔离。玩家记录字段为：_id、playerId、platform、appId、openId、createdAt、lastLoginAt。playerId 是真正的8位数字玩家主ID，响应、JWT、缓存与UI使用同一个值。
 
 **创建时必须保存 openId**，不能一边漏存它，一边在并发重读时比较 doc.openId。
 
-_id 复用 hashPlatformIdentity 的 JSON 数组编码和完整 SHA-256 hex 算法，输入为 [platform, appId, openId]；不再另写截断公式或新增编号系统。新登录平台值统一使用 wechat / douyin，不能把旧 bytedance 枚举不加处理地混入新协议。playerId 按不透明字符串使用。
+_id 复用 hashPlatformIdentity 的 JSON 数组编码和完整 SHA-256 hex 算法，仅作内部身份定位与去重键。真正playerId全局唯一、8位纯数字字符串，重登不变。10000001按用户要求预留，不自动认领；普通账号从10000002开始。微信与抖音共用分号器，账号仍各自独立。同集合内保留文档_player_id_counter，通过数据库条件更新竞争分号；允许失败跳号，绝不回收重用，不突破99999999，不建额外集合或接口。
 
-仓储最小接口：getById(playerId) 返回身份记录或 undefined；create(record) 必须只创建、不覆盖；updateLastLogin(playerId, time) 只更新 lastLoginAt。
+仓储最小接口：getById(identityDocId) 返回身份记录或 undefined；create(record) 必须只创建、不覆盖；updateLastLogin(identityDocId, time) 只更新 lastLoginAt。allocatePlayerId分配唯一数字号；assignPlayerIdIfMissing只给本轮旧测试身份补号一次，不改已有数字号，不迁移存档。
 
 注册规则：
 

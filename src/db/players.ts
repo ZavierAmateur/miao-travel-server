@@ -3,13 +3,20 @@ import { isMissingDocument } from "../infrastructure/persistence/CloudBaseErrors
 import type { CloudBaseCollectionReference } from "../infrastructure/persistence/CloudBaseDatabase.js";
 export interface PlayerDoc {
   _id: string;
+  playerId?: string;
   platform: LoginPlatform;
   appId: string;
   openId: string;
   createdAt: number;
   lastLoginAt: number;
 }
+export const PLAYER_ID_COUNTER = "_player_id_counter";
+export function isNumericPlayerId(value: unknown): value is string {
+  return typeof value === "string" && /^[1-9]\d{7}$/.test(value) && Number(value) >= 10000001;
+}
 export interface PlayersStore {
+  allocatePlayerId(): Promise<string>;
+  assignPlayerIdIfMissing(id: string, playerId: string): Promise<boolean>;
   getById(id: string): Promise<PlayerDoc | undefined>;
   create(player: PlayerDoc): Promise<void>;
   updateLastLogin(id: string, time: number): Promise<void>;
@@ -29,7 +36,33 @@ export function isDuplicateKey(error: unknown): boolean {
   );
 }
 export class CloudBasePlayers implements PlayersStore {
-  constructor(private readonly collection: CloudBaseCollectionReference) {}
+  constructor(private readonly collection: CloudBaseCollectionReference, private readonly missingFieldQuery?: unknown) {}
+  async allocatePlayerId(): Promise<string> {
+    for (let attempt = 0; attempt < 64; attempt++) {
+      const row = await this.getById(PLAYER_ID_COUNTER) as unknown as { value: unknown } | undefined;
+      if (!row) {
+        try {
+          await this.collection.add({ _id: PLAYER_ID_COUNTER, kind: "player-id-counter", value: 10000002 });
+          return "10000002";
+        } catch (error) {
+          if (!isDuplicateKey(error)) throw error;
+          continue;
+        }
+      }
+      const current = row.value;
+      if (typeof current !== "number" || !Number.isSafeInteger(current) || current < 10000001 || current >= 99999999) throw new Error("PLAYER_ID_COUNTER_INVALID_OR_EXHAUSTED");
+      const next = current + 1;
+      // Conditional update grants this number to exactly one process. 10000001 stays reserved.
+      const result = await this.collection.where({ _id: PLAYER_ID_COUNTER, value: current }).update({ value: next });
+      if (result.updated === 1) return String(next);
+    }
+    throw new Error("PLAYER_ID_COUNTER_BUSY");
+  }
+  async assignPlayerIdIfMissing(id: string, playerId: string): Promise<boolean> {
+    if (!isNumericPlayerId(playerId) || this.missingFieldQuery === undefined) throw new Error("PLAYER_ID_ASSIGNMENT_INVALID");
+    const result = await this.collection.where({ _id: id, playerId: this.missingFieldQuery }).update({ playerId });
+    return result.updated === 1;
+  }
   async getById(id: string): Promise<PlayerDoc | undefined> {
     try {
       const result = await this.collection.doc(id).get();
@@ -59,6 +92,17 @@ export class CloudBasePlayers implements PlayersStore {
 /** Explicit local development only. CloudBase failures never fall back here. */
 export class MemoryPlayers implements PlayersStore {
   private rows = new Map<string, PlayerDoc>();
+  private lastPlayerId = 10000001;
+  allocatePlayerId(): Promise<string> {
+    if (this.lastPlayerId >= 99999999) return Promise.reject(new Error("PLAYER_ID_EXHAUSTED"));
+    return Promise.resolve(String(++this.lastPlayerId));
+  }
+  assignPlayerIdIfMissing(id: string, playerId: string): Promise<boolean> {
+    const row = this.rows.get(id);
+    if (!row || row.playerId !== undefined) return Promise.resolve(false);
+    row.playerId = playerId;
+    return Promise.resolve(true);
+  }
   getById(id: string): Promise<PlayerDoc | undefined> {
     const row = this.rows.get(id);
     return Promise.resolve(row ? structuredClone(row) : undefined);
