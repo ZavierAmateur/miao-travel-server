@@ -40,13 +40,13 @@ if (!process.argv.includes("--apply")) {
     const activeApp = app;
     const token = (index: number, platform = identities[index]!.platform) => activeApp.jwt.sign({playerId: playerIds[index], platform}, {expiresIn: "5m"});
     const call = async (url: string, body?: object, value = token(0)) => {
-      if (!remote) return activeApp.inject({method: body ? "POST" : "GET", url, headers: {authorization: "Bearer " + value}, ...(body ? {payload: body} : {})});
-      return new Promise<{statusCode: number; json(): unknown}>((resolve, reject) => {
+      if (!remote) { const response = await activeApp.inject({method: body ? "POST" : "GET", url, headers: {authorization: "Bearer " + value}, ...(body ? {payload: body} : {})}); return {statusCode: response.statusCode, json: (): unknown => response.json(), serverDateMs: Date.parse(String(response.headers.date))}; }
+      return new Promise<{statusCode: number; json(): unknown; serverDateMs: number}>((resolve, reject) => {
         const payload = body ? JSON.stringify(body) : undefined;
         const request = httpsRequest({hostname: remoteIp!, servername: remoteHost, port: 443, path: url, method: body ? "POST" : "GET",
           headers: {host: remoteHost, authorization: "Bearer " + value, "content-type": "application/json", ...(payload ? {"content-length": Buffer.byteLength(payload)} : {})}, timeout: 15000}, response => {
           let text = ""; response.setEncoding("utf8"); response.on("data", chunk => {text += chunk;});
-          response.on("end", () => {try {const data: unknown = JSON.parse(text); resolve({statusCode: response.statusCode ?? 0, json: () => data});}catch {reject(Error("Invalid remote JSON"));}});response.on("error", reject);
+          response.on("end", () => {try {const data: unknown = JSON.parse(text); resolve({statusCode: response.statusCode ?? 0, json: () => data, serverDateMs: Date.parse(String(response.headers.date))});}catch {reject(Error("Invalid remote JSON"));}});response.on("error", reject);
         }); request.on("error", reject); request.on("timeout", () => request.destroy(Error("Remote timeout")));request.end(payload);
       });
     };
@@ -54,7 +54,8 @@ if (!process.argv.includes("--apply")) {
     const seed = async (assets: typeof full, index = 0) => {await collection.where({_id: ids[index]}).update({assets, recentOps: []});};
     const read = () => call("/v1/assets");
     const start = (opId = randomUUID(), value = token(0)) => call("/v1/runs/start", {opId, levelId: "6"}, value);
-    await seed(full);
+    // First debit also covers a legacy player with no recentOps field yet.
+    await collection.where({_id: ids[0]}).update({assets: full});
     const timestamp = Date.now(), opId = randomUUID(), next = {...full, energy: 9, energyRecoverAt: timestamp + step};
     const winners = await Promise.all(Array.from({length: 8}, () => store.updateEnergyIfUnchanged(ids[0]!, full, next, opId)));
     assert.equal(winners.filter(Boolean).length, 1);
@@ -71,9 +72,10 @@ if (!process.argv.includes("--apply")) {
     await seed({...full, energy: 9, energyRecoverAt: Date.now() - 1000});
     const beforeFullStart = Date.now(), recoveredFull = await start(), afterFullStart = Date.now();
     assert.equal(recoveredFull.statusCode, 200); const after = recoveredFull.json() as typeof full;
-    assert.equal(after.energy, 9); assert.ok(after.energyRecoverAt >= beforeFullStart + step && after.energyRecoverAt <= afterFullStart + step);
-    await seed(full); const beforeStart = Date.now(), started = await start(), afterStart = Date.now(); const startedData = started.json() as typeof full;
-    assert.equal(started.statusCode, 200);assert.equal(startedData.energy, 9);assert.ok(startedData.energyRecoverAt >= beforeStart + step && startedData.energyRecoverAt <= afterStart + step);
+    report.fullAfterRecoveryObserved = {beforeFullStart, afterFullStart, response: after};
+    assert.equal(after.energy, 9); assert.ok(Math.abs(after.energyRecoverAt - step - recoveredFull.serverDateMs) < 2000, "recovery point must be five minutes after server HTTP Date (second precision)");
+    await seed(full); const started = await start(); const startedData = started.json() as typeof full;
+    assert.equal(started.statusCode, 200);assert.equal(startedData.energy, 9);assert.ok(Math.abs(startedData.energyRecoverAt - step - started.serverDateMs) < 2000);
     const preserved = Date.now() + 120000;await seed({...full, energy: 8, energyRecoverAt: preserved});
     assert.deepEqual((await start()).json(), {energy: 7, energyMax: 10, energyRecoverAt: preserved, cost: 1});
     report.fullAndPartiallyRecoveredCountdowns = true;
