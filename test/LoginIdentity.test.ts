@@ -279,10 +279,9 @@ describe("identity-only HTTP login", () => {
     expect(r.statusCode).toBe(200);
     expect(f.rows.get(hashPlatformIdentity({ platform: "wechat", appId: "wx-one", openId: "same-open" }))?.openId).toBe("same-open");
   });
-  it("does not expose old player or asset routes", async () => {
+  it("does not expose old login or cloud-save routes", async () => {
     const f = await fixture();
     for (const path of [
-      "/v1/assets",
       "/v1/cloud-save",
       "/v1/auth/platform-login",
     ])

@@ -1,6 +1,7 @@
 import type { LoginPlatform } from "../auth/IdentityProvider.js";
 import { isMissingDocument } from "../infrastructure/persistence/CloudBaseErrors.js";
 import type { CloudBaseCollectionReference } from "../infrastructure/persistence/CloudBaseDatabase.js";
+export interface PlayerAssets { coins: number; energy: number; energyMax: number; energyRecoverAt: number; }
 export interface PlayerDoc {
   _id: string;
   playerId?: string;
@@ -9,6 +10,7 @@ export interface PlayerDoc {
   openId: string;
   createdAt: number;
   lastLoginAt: number;
+  assets?: unknown;
 }
 export const PLAYER_ID_COUNTER = "_player_id_counter";
 export function isNumericPlayerId(value: unknown): value is string {
@@ -18,6 +20,8 @@ export interface PlayersStore {
   allocatePlayerId(): Promise<string>;
   assignPlayerIdIfMissing(id: string, playerId: string): Promise<boolean>;
   getById(id: string): Promise<PlayerDoc | undefined>;
+  getByPlayerId(playerId: string, platform: LoginPlatform): Promise<PlayerDoc | undefined>;
+  initializeAssetsIfMissing(id: string): Promise<boolean>;
   create(player: PlayerDoc): Promise<void>;
   updateLastLogin(id: string, time: number): Promise<void>;
 }
@@ -79,6 +83,19 @@ export class CloudBasePlayers implements PlayersStore {
       throw error;
     }
   }
+  async getByPlayerId(playerId: string, platform: LoginPlatform): Promise<PlayerDoc | undefined> {
+    const result = await this.collection.where({ playerId, platform }).limit(2).get();
+    if (!Array.isArray(result.data) || result.data.length > 1) throw new Error("PLAYER_LOOKUP_INVALID");
+    return result.data[0] as PlayerDoc | undefined;
+  }
+  async initializeAssetsIfMissing(id: string): Promise<boolean> {
+    if (this.missingFieldQuery === undefined) throw new Error("ASSET_INITIALIZATION_UNAVAILABLE");
+    const result = await this.collection.where({ _id: id, assets: this.missingFieldQuery }).update({
+      assets: { coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0 },
+    });
+    if (result.updated !== 0 && result.updated !== 1) throw new Error("ASSET_INITIALIZATION_INVALID");
+    return result.updated === 1;
+  }
   async create(player: PlayerDoc): Promise<void> {
     await this.collection.add(player);
   }
@@ -106,6 +123,17 @@ export class MemoryPlayers implements PlayersStore {
   getById(id: string): Promise<PlayerDoc | undefined> {
     const row = this.rows.get(id);
     return Promise.resolve(row ? structuredClone(row) : undefined);
+  }
+  getByPlayerId(playerId: string, platform: LoginPlatform): Promise<PlayerDoc | undefined> {
+    const matches = [...this.rows.values()].filter(row => row.playerId === playerId && row.platform === platform);
+    if (matches.length > 1) return Promise.reject(new Error("PLAYER_LOOKUP_INVALID"));
+    return Promise.resolve(matches[0] ? structuredClone(matches[0]) : undefined);
+  }
+  initializeAssetsIfMissing(id: string): Promise<boolean> {
+    const row = this.rows.get(id);
+    if (!row || Object.hasOwn(row, "assets")) return Promise.resolve(false);
+    row.assets = { coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0 };
+    return Promise.resolve(true);
   }
   create(player: PlayerDoc): Promise<void> {
     if (this.rows.has(player._id))
