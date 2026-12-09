@@ -1,0 +1,440 @@
+/* Test doubles intentionally resolve immediately; no production async work is simulated here. */
+/* eslint-disable @typescript-eslint/require-await */
+import { afterEach, describe, it, expect } from "vitest";
+import type { FastifyInstance } from "fastify";
+import { createWechatProvider } from "../src/auth/wechatProvider.js";
+import { createDouyinProvider } from "../src/auth/douyinProvider.js";
+import { IdentityError } from "../src/auth/IdentityProvider.js";
+import { CloudBasePlayers, isDuplicateKey } from "../src/db/players.js";
+import { buildLoginApp } from "../src/loginApp.js";
+import { loadLoginConfig } from "../src/auth/LoginConfig.js";
+import { hashPlatformIdentity } from "../src/infrastructure/persistence/IdentityHash.js";
+interface LoginData {
+  playerId: string;
+  token: string;
+  platform: string;
+  expiresAt: number;
+  isNew: boolean;
+  code: string;
+}
+const secret = "test-only-0123456789-abcdefghijklmnopqrstuvwxyz";
+const response = (body: unknown) => async () =>
+  new Response(JSON.stringify(body), {
+    headers: { "content-type": "application/json" },
+  });
+function database() {
+  const rows = new Map<string, Record<string, unknown>>();
+  const history: unknown[] = [];
+  const collection = {
+    async add(value: Record<string, unknown>) {
+      history.push(value);
+      const id = String(value._id);
+      if (rows.has(id))
+        throw Object.assign(Error("duplicate"), {
+          code: "DATABASE_DUPLICATE_WRITE",
+        });
+      rows.set(id, structuredClone(value));
+      return { requestId: "r" };
+    },
+    doc(id: string) {
+      return {
+        async get() {
+          if (!rows.has(id))
+            throw Object.assign(Error("missing"), {
+              code: "DOCUMENT_NOT_FOUND",
+            });
+          return { requestId: "r", data: [structuredClone(rows.get(id))] };
+        },
+      };
+    },
+    where(filter: Record<string, unknown>) {
+      return {
+        async update(patch: Record<string, unknown>) {
+          const row = rows.get(String(filter._id));
+          if (!row) return { updated: 0, requestId: "r" };
+          rows.set(String(filter._id), { ...row, ...patch });
+          return { updated: 1, requestId: "r" };
+        },
+      };
+    },
+  };
+  return {
+    rows,
+    history,
+    collection,
+    store: new CloudBasePlayers(collection as never),
+  };
+}
+const apps: FastifyInstance[] = [];
+afterEach(async () => {
+  await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+async function fixture() {
+  const db = database();
+  let now = 1800000000000;
+  const app = await buildLoginApp({
+    jwtSecret: secret,
+    players: db.store,
+    now: () => now,
+    providers: {
+      wechat: {
+        platform: "wechat",
+        appId: "wx-one",
+        resolve: async () => ({ openId: "same-open" }),
+      },
+      douyin: {
+        platform: "douyin",
+        appId: "tt-one",
+        resolve: async () => ({ openId: "same-open" }),
+      },
+    },
+  });
+  apps.push(app);
+  return {
+    ...db,
+    app,
+    setNow: (value: number) => {
+      now = value;
+    },
+  };
+}
+const login = (
+  app: FastifyInstance,
+  platform = "wechat",
+  code: unknown = "fresh",
+) =>
+  app.inject({
+    method: "POST",
+    url: "/v1/auth/login",
+    payload: { platform, code },
+  });
+describe("verified identity providers", () => {
+  it("wechat accepts success without errcode and never returns session_key", async () => {
+    const p = createWechatProvider({
+      appId: "wx",
+      secret: "hidden",
+      fetcher: response({ openid: "open", session_key: "session-secret" }),
+    });
+    expect(await p.resolve("fresh")).toEqual({ openId: "open" });
+  });
+  it.each([40029, 40163])(
+    "wechat classifies code error %s",
+    async (errcode) => {
+      await expect(
+        createWechatProvider({
+          appId: "wx",
+          secret: "hidden",
+          fetcher: response({ errcode }),
+        }).resolve("bad"),
+      ).rejects.toMatchObject({ code: "AUTH_CODE_INVALID" });
+    },
+  );
+  it.each([40013, 40125, -1, 45011])(
+    "wechat configuration/system error %s is INTERNAL",
+    async (errcode) => {
+      await expect(
+        createWechatProvider({
+          appId: "wx",
+          secret: "hidden",
+          fetcher: response({ errcode }),
+        }).resolve("x"),
+      ).rejects.toMatchObject({ code: "INTERNAL" });
+    },
+  );
+  it("missing openid is AUTH_NO_IDENTITY and whitespace is not identity", async () => {
+    for (const openid of [undefined, "   "])
+      await expect(
+        createWechatProvider({
+          appId: "wx",
+          secret: "hidden",
+          fetcher: response({ openid }),
+        }).resolve("x"),
+      ).rejects.toMatchObject({ code: "AUTH_NO_IDENTITY" });
+  });
+  it("provider network errors do not expose secret URLs", async () => {
+    await expect(
+      createWechatProvider({
+        appId: "wx",
+        secret: "hidden",
+        fetcher: async () => {
+          throw Error("https://example?secret=hidden");
+        },
+      }).resolve("x"),
+    ).rejects.toMatchObject({ code: "INTERNAL", message: "WX_NETWORK" });
+  });
+  it("douyin uses the minigame GET contract and top-level fields", async () => {
+    let request: URL | undefined;
+    let method: string | undefined;
+    const p = createDouyinProvider({
+      appId: "tt",
+      secret: "hidden",
+      fetcher: async (url, init) => {
+        request = new URL(url instanceof Request ? url.url : url);
+        method = init?.method;
+        return new Response(
+          JSON.stringify({
+            error: 0,
+            openid: "tt-open",
+            session_key: "private",
+          }),
+        );
+      },
+    });
+    expect(await p.resolve("fresh")).toEqual({ openId: "tt-open" });
+    expect(request?.host).toBe("minigame.zijieapi.com");
+    expect(request?.searchParams.get("code")).toBe("fresh");
+    expect(method).toBe("GET");
+  });
+  it("douyin code/config errors are different; rejects mini-app shape", async () => {
+    for (const [body, code] of [
+      [{ error: 40018 }, "AUTH_CODE_INVALID"],
+      [{ error: 40017 }, "INTERNAL"],
+      [{ error: -1 }, "INTERNAL"],
+      [{ err_no: 0, data: { openid: "wrong" } }, "INTERNAL"],
+    ] as const)
+      await expect(
+        createDouyinProvider({
+          appId: "tt",
+          secret: "hidden",
+          fetcher: response(body),
+        }).resolve("x"),
+      ).rejects.toMatchObject({ code });
+  });
+  it("missing platform config cannot authenticate", async () => {
+    await expect(
+      createDouyinProvider({
+        appId: "",
+        secret: "",
+        fetcher: response({ error: 0, openid: "x" }),
+      }).resolve("x"),
+    ).rejects.toMatchObject({ code: "INTERNAL" });
+  });
+});
+describe("identity-only HTTP login", () => {
+  it("creates identity once, returns flat JWT, updates lastLogin without resetting fields", async () => {
+    const f = await fixture();
+    const first = await login(f.app);
+    expect(first.statusCode).toBe(200);
+    const data = first.json<LoginData>();
+    expect(data).toMatchObject({ isNew: true, platform: "wechat" });
+    expect(data.playerId).toBe(
+      hashPlatformIdentity({
+        platform: "wechat",
+        appId: "wx-one",
+        openId: "same-open",
+      }),
+    );
+    expect(data.expiresAt).toBe(1800000000000 + 7 * 86400000);
+    expect(Object.keys(data).sort()).toEqual([
+      "expiresAt",
+      "isNew",
+      "platform",
+      "playerId",
+      "token",
+    ]);
+    expect(f.app.jwt.verify(data.token)).toMatchObject({
+      playerId: data.playerId,
+      platform: "wechat",
+    });
+    const original = f.rows.get(data.playerId)!;
+    original.custom = "retain";
+    f.setNow(1800000001000);
+    const again = await login(f.app);
+    expect(again.json<LoginData>()).toMatchObject({
+      playerId: data.playerId,
+      isNew: false,
+    });
+    expect(f.rows.get(data.playerId)).toEqual({
+      ...original,
+      lastLoginAt: 1800000001000,
+    });
+    expect(f.rows.get(data.playerId)).toMatchObject({
+      openId: "same-open",
+      appId: "wx-one",
+    });
+    expect(first.body).not.toContain("same-open");
+    expect(first.body).not.toContain("session_key");
+  });
+  it("concurrent first logins use one identity and one successful create", async () => {
+    const f = await fixture();
+    const results = await Promise.all([login(f.app), login(f.app)]);
+    expect(results.map((r) => r.statusCode)).toEqual([200, 200]);
+    expect(new Set(results.map((r) => r.json<LoginData>().playerId)).size).toBe(
+      1,
+    );
+    expect(results.filter((r) => r.json<LoginData>().isNew)).toHaveLength(1);
+    expect(f.rows.size).toBe(1);
+  });
+  it("same openid in two platforms creates separate accounts", async () => {
+    const f = await fixture();
+    const a = (await login(f.app)).json<LoginData>(),
+      b = (await login(f.app, "douyin")).json<LoginData>();
+    expect(a.playerId).not.toBe(b.playerId);
+    expect(f.rows.size).toBe(2);
+  });
+  it("does not trust an injected x-wx-openid", async () => {
+    const f = await fixture();
+    const r = await f.app.inject({
+      method: "POST",
+      url: "/v1/auth/login",
+      headers: { "x-wx-openid": "forged" },
+      payload: { platform: "wechat", code: "fresh" },
+    });
+    expect(f.rows.get(r.json<LoginData>().playerId)?.openId).toBe("same-open");
+  });
+  it("does not expose old player or asset routes", async () => {
+    const f = await fixture();
+    for (const path of [
+      "/v1/assets",
+      "/v1/cloud-save",
+      "/v1/auth/platform-login",
+    ])
+      expect(
+        (await f.app.inject({ method: "GET", url: path })).statusCode,
+      ).toBe(404);
+  });
+  it("validates malformed bodies and codes", async () => {
+    const f = await fixture();
+    expect((await login(f.app, "other")).json<LoginData>().code).toBe(
+      "PLATFORM_INVALID",
+    );
+    for (const code of [null, 42, "", "   "])
+      expect((await login(f.app, "wechat", code)).json<LoginData>().code).toBe(
+        "AUTH_CODE_INVALID",
+      );
+    for (const payload of ["null", "[]"])
+      expect(
+        (
+          await f.app.inject({
+            method: "POST",
+            url: "/v1/auth/login",
+            headers: { "content-type": "application/json" },
+            payload,
+          })
+        ).statusCode,
+      ).toBe(400);
+  });
+  it("JWT rejects tampering and expiration", async () => {
+    const f = await fixture();
+    const data = (await login(f.app)).json<LoginData>();
+    expect(() => f.app.jwt.verify(data.token.slice(0, -5) + "xxxxx")).toThrow();
+    const expired = f.app.jwt.sign({
+      playerId: "x",
+      platform: "wechat",
+      exp: 1,
+    });
+    expect(() => f.app.jwt.verify(expired)).toThrow();
+  });
+  it("only code errors return 401; platform error details do not leak", async () => {
+    const f = await fixture();
+    for (const code of [
+      "INTERNAL",
+      "AUTH_CODE_INVALID",
+      "AUTH_NO_IDENTITY",
+    ] as const) {
+      const app = await buildLoginApp({
+        players: f.store,
+        jwtSecret: secret,
+        providers: {
+          wechat: {
+            platform: "wechat",
+            appId: "wx",
+            resolve: async () => {
+              throw new IdentityError(code, "sensitive-reason");
+            },
+          },
+        },
+      });
+      apps.push(app);
+      const r = await login(app);
+      expect(r.statusCode).toBe(code === "INTERNAL" ? 500 : 401);
+      expect(r.json<LoginData>()).toEqual({ code });
+      expect(r.body).not.toContain("sensitive");
+    }
+  });
+});
+describe("CloudBase identity store", () => {
+  it("maps confirmed missing documents to undefined but propagates other errors", async () => {
+    const f = database();
+    expect(await f.store.getById("missing")).toBeUndefined();
+    for (const code of [
+      "DATABASE_PERMISSION_DENIED",
+      "DATABASE_COLLECTION_NOT_EXIST",
+      "DATABASE_TIMEOUT",
+    ]) {
+      const store = new CloudBasePlayers({
+        doc: () => ({
+          get: async () => {
+            throw Object.assign(Error("failure"), { code });
+          },
+        }),
+      } as never);
+      await expect(store.getById("x")).rejects.toMatchObject({ code });
+    }
+  });
+  it("only duplicate errors qualify as an idempotent creation race", () => {
+    expect(isDuplicateKey({ code: "DATABASE_DUPLICATE_WRITE" })).toBe(true);
+    expect(
+      isDuplicateKey({
+        code: "DATABASE_PERMISSION_DENIED",
+        message: "duplicate",
+      }),
+    ).toBe(false);
+  });
+  it("fails if a last-login update does not update one identity", async () => {
+    await expect(
+      database().store.updateLastLogin("absent", 1),
+    ).rejects.toThrow();
+  });
+});
+describe("login configuration", () => {
+  it("requires JWT and isolated CloudBase settings, not old one-platform secrets", () => {
+    expect(() => loadLoginConfig({})).toThrow();
+    const config = loadLoginConfig({
+      JWT_SECRET: secret,
+      PERSISTENCE_DRIVER: "memory",
+      WX_APPID: "wx",
+      WX_SECRET: "wx-secret",
+    });
+    expect(config.wxAppId).toBe("wx");
+    expect(config.collection).toBe("rebuild_miao_players");
+    expect(config.ttAppId).toBe("");
+  });
+});
+
+it("recognizes the observed CloudBase HTTP E11000 primary-key shape only", () => {
+  expect(
+    isDuplicateKey({
+      code: "DATABASE_REQUEST_FAILED",
+      message:
+        'bulk write error: E11000 duplicate key error collection: db.rebuild_miao_players index: _id_ dup key: { _id: "probe" }',
+    }),
+  ).toBe(true);
+  expect(
+    isDuplicateKey({
+      code: "DATABASE_REQUEST_FAILED",
+      message: "network failed",
+    }),
+  ).toBe(false);
+  expect(
+    isDuplicateKey({
+      code: "DATABASE_REQUEST_FAILED",
+      message:
+        'E11000 duplicate key error collection: db.players index: another_field dup key: { another: "x" }',
+    }),
+  ).toBe(false);
+});
+
+it("rejects platform arrays without resolving or creating a second identity", async () => {
+  const f = await fixture();
+  const first = await login(f.app);
+  const invalid = await f.app.inject({
+    method: "POST",
+    url: "/v1/auth/login",
+    payload: { platform: ["wechat"], code: "fresh" },
+  });
+  expect(first.statusCode).toBe(200);
+  expect(invalid.statusCode).toBe(400);
+  expect(invalid.json<LoginData>().code).toBe("PLATFORM_INVALID");
+  expect(f.rows.size).toBe(1);
+});

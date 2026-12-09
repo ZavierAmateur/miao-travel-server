@@ -25,10 +25,12 @@
     "leaderboard:backfill:wechat": "node --env-file=.env.wechat.local --import tsx scripts/backfill-level-leaderboard.ts",
     "bootstrap:publish:wechat": "node --env-file=.env.wechat.local --import tsx scripts/publish-bootstrap-config.ts",
     "save:reset-progress:wechat": "node --env-file=.env.wechat.local --import tsx scripts/reset-campaign-progress.ts",
-    "save:reset-development:wechat": "node --env-file=.env.wechat.local --import tsx scripts/reset-development-game-saves.ts"
+    "save:reset-development:wechat": "node --env-file=.env.wechat.local --import tsx scripts/reset-development-game-saves.ts",
+    "login:check": "node --env-file-if-exists=.env --import tsx scripts/check-login-identity.ts"
   },
   "dependencies": {
     "@cloudbase/js-sdk": "^3.9.4",
+    "@fastify/jwt": "^10.2.9",
     "@fastify/multipart": "^10.1.1",
     "cos-nodejs-sdk-v5": "^3.0.0",
     "fastify": "^5.6.0",
