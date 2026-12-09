@@ -64,7 +64,7 @@
 ## Remaining acceptance blockers
 
 - [ ] 微信预览包 31267KB 超过 30MB，尚无可扫描二维码；未通过删资源或改画面绕开。
-- [ ] 微信后台添加新测试服务的 request 合法域名（已通知用户）。
+- [ ] 云托管默认域名被微信后台拒绝；先绑定用户确认的自有域名、HTTPS 和 DNS，再添加 request 合法域名。用户已批准 api-test.sujiegame.com；CLI 无 SSL 申请/DNS 权限，用户确认域名/CDN/证书在账号100052871688，CloudBase在100052903026；TXT已生效且归属校验通过。新证书d0EvX01e已查询确认，域名和登录路由均已绑定成功；CNAME已添加并实际验证，两个网关TLS/健康200、登录401/no-store、资产404通过；客户端已切换新域名并重新构建，待微信后台request域名添加确认。DNS/CDN保持原账号。
 - [ ] 七项手机验收：当前仅第4项自动+CloudBase通过，其余真机未执行，禁止开始卡片2。
 
 ## Execution rulings
