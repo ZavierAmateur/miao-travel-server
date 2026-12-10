@@ -23,11 +23,11 @@
 - [x] 真实CloudBase隔离探针：条件写竞争仅一成功，GET/POST恢复并发、同op重复、保留8条、清理探针。
 - [x] 一次全改动新鲜审查，重要问题一次修复并RED/GREEN；不启动卡片4。
 - [x] 只更新已授权独立服务并保持1–1/env，线上探针通过；微信构建、现有批准PNG测试压缩、编译模块检查、普通预览二维码。
-- [x] 记录9条+4类自动+真实库结果；手机结果逐条维护：1/3已通过，2按用户要求延期，4/9待验。Expected: 可扫码验收，不把脚本验证写成手机通过。
+- [x] 记录9条+4类自动+真实库结果；手机结果逐条维护：1/3/4已通过，2按用户要求延期，9待验。Expected: 可扫码验收，不把脚本验证写成手机通过。
 
-- [ ] User phone acceptance: criteria 2/4/9 remain pending; criteria1/3 passed by user report; engineering checks do not count as device acceptance.
+- [ ] User phone acceptance: criteria 2/9 remain pending; criteria1/3/4 passed by user report; engineering checks do not count as device acceptance.
 
 - [ ] 2026-12-10：用户要求安卓真机弱网（第2项）后续再测，当前延期，未通过、未豁免；本轮停止QNET/USB设置，不推进卡片4。
 
 - [x] 2026-12-10修复第4项到期0体力卡死：8项新增行为回归先RED后GREEN，42专项、1686全量通过；实际微信新包检查通过，修复版普通预览已上传。
-- [ ] 第4项修复后由用户真机复验；第2项弱网仍延期，第9项仍待验，不推进卡片4。
+- [x] 第4项修复后由用户真机复验通过：自动恢复、正常进关且只扣1点。第2项弱网仍延期，第9项仍待验，不推进卡片4。
