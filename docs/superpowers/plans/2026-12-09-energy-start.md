@@ -28,3 +28,6 @@
 - [ ] User phone acceptance: criteria 2/4/9 remain pending; criteria1/3 passed by user report; engineering checks do not count as device acceptance.
 
 - [ ] 2026-12-10：用户要求安卓真机弱网（第2项）后续再测，当前延期，未通过、未豁免；本轮停止QNET/USB设置，不推进卡片4。
+
+- [x] 2026-12-10修复第4项到期0体力卡死：8项新增行为回归先RED后GREEN，42专项、1686全量通过；实际微信新包检查通过，修复版普通预览已上传。
+- [ ] 第4项修复后由用户真机复验；第2项弱网仍延期，第9项仍待验，不推进卡片4。
