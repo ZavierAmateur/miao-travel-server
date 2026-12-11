@@ -4,7 +4,6 @@ import { request as httpsRequest } from "node:https";
 import { resolve4 } from "node:dns/promises";
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { CloudBasePlayers } from "../src/db/players.js";
-import { hashPlatformIdentity } from "../src/infrastructure/persistence/IdentityHash.js";
 import { isMissingDocument } from "../src/infrastructure/persistence/CloudBaseErrors.js";
 import { buildLoginApp } from "../src/loginApp.js";
 import type { CloudBaseDatabase } from "../src/infrastructure/persistence/CloudBaseDatabase.js";
@@ -24,17 +23,17 @@ if (!process.argv.includes("--apply")) {
   const store = new CloudBasePlayers(collection, database.command.exists(false));
   const probe = "assets-probe-" + randomUUID();
   const identities = (["wechat", "douyin"] as const).map(platform => ({platform, appId: "probe-only", openId: probe + "-" + platform}));
-  const ids = identities.map(hashPlatformIdentity);
+  const ids: string[] = [];
   const playerIds: string[] = [];
   const report: Record<string, unknown> = {probeId: probe, collection: "rebuild_miao_players", realCounterTouched: false, realPlayersTouched: false, endpoint: remote ? "https://" + remoteHost : "in-process"};
   let app: Awaited<ReturnType<typeof buildLoginApp>> | undefined;
   try {
     for (let index = 0; index < 2; index++) {
       const playerId = String(randomInt(90000000, 99999999));
-      assert.equal((await collection.where({playerId}).count()).total, 0, "probe number already used");
-      assert.ok(!playerIds.includes(playerId)); playerIds.push(playerId);
+      assert.equal((await collection.where({kind: "player", playerId}).count()).total, 0, "probe number already used");
+      assert.ok(!playerIds.includes(playerId)); playerIds.push(playerId); ids.push("p_" + playerId);
       const identity = identities[index]!;
-      await store.create({_id: ids[index]!, playerId, ...identity, createdAt: 123, lastLoginAt: 456});
+      await store.create({kind: "player", _id: ids[index]!, playerId, ...identity, createdAt: 123, lastLoginAt: 456});
     }
     app = await buildLoginApp({jwtSecret: remote ? env.JWT_SECRET ?? "" : randomBytes(48).toString("base64url"), players: store, providers: {}});
     const activeApp = app;
@@ -62,7 +61,7 @@ if (!process.argv.includes("--apply")) {
     assert.equal((await store.getById(ids[0]!))?.createdAt, 123);
     assert.equal(await store.initializeAssetsIfMissing(ids[0]!), false);
     report.concurrentInitialization = {passed: true, replies: 8, playerDocuments: 1, initializedOnlyOnce: true};
-    const existing = {coins: 73, energy: 6, energyMax: 10, energyRecoverAt: 1000};
+    const existing = {coins: 73, energy: 6, energyMax: 10, energyRecoverAt: Date.now() + 300000};
     await collection.where({_id: ids[0]}).update({assets: existing});
     const other = {coins: 29, energy: 10, energyMax: 10, energyRecoverAt: 0};
     await collection.where({_id: ids[1]}).update({assets: other});

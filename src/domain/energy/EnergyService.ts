@@ -23,13 +23,13 @@ export function recover(a: PlayerAssets, now: number): PlayerAssets {
 export function energyFields(a: PlayerAssets) { return { energy: a.energy, energyMax: a.energyMax, energyRecoverAt: a.energyRecoverAt }; }
 export class EnergyService {
     constructor(private players: PlayersStore, private now: () => number = Date.now) { }
-    private async player(playerId: string, platform: LoginPlatform): Promise<PlayerDoc & {
+    private async player(id: string, platform: LoginPlatform): Promise<PlayerDoc & {
         assets: PlayerAssets;
     }> {
-        let row = await this.players.getByPlayerId(playerId, platform);
-        if (!row)
+        let row = await this.players.getById(id);
+        if (!row || row.platform !== platform)
             throw new EnergyError('PLAYER_NOT_FOUND');
-        if (row.playerId !== playerId || row.platform !== platform)
+        if (row._id !== id || row.platform !== platform)
             throw new EnergyError('INTERNAL');
         if (row.assets === undefined) {
             if (await this.players.initializeAssetsIfMissing(row._id))
@@ -37,22 +37,24 @@ export class EnergyService {
             else
                 row = await this.players.getById(row._id);
         }
-        if (!row || row.playerId !== playerId || row.platform !== platform || !validAssets(row.assets) || (row.recentOps !== undefined && (!Array.isArray(row.recentOps) || row.recentOps.some(v => typeof v !== 'string'))))
+        if (!row || row._id !== id || row.platform !== platform || !validAssets(row.assets) || (row.recentOps !== undefined && (!Array.isArray(row.recentOps) || row.recentOps.some(v => typeof v !== 'string'))))
             throw new EnergyError('INTERNAL');
         return row as PlayerDoc & {
             assets: PlayerAssets;
         };
     }
-    read(playerId: string, platform: LoginPlatform) { return this.change(playerId, platform); }
-    start(playerId: string, platform: LoginPlatform, opId: string) { return this.change(playerId, platform, opId); }
-    private async change(playerId: string, platform: LoginPlatform, opId?: string): Promise<PlayerAssets> {
+    read(id: string, platform: LoginPlatform) { return this.change(id, platform); }
+    start(id: string, platform: LoginPlatform, opId: string) { return this.change(id, platform, opId); }
+    private async change(id: string, platform: LoginPlatform, opId?: string): Promise<PlayerAssets> {
         const now = this.now();
         for (let attempt = 0; attempt < 3; attempt++) {
-            const row = await this.player(playerId, platform), rec = recover(row.assets, now), charge = !!opId && !row.recentOps?.includes(opId);
+            const row = await this.player(id, platform), rec = recover(row.assets, now), charge = !!opId && !row.recentOps?.includes(opId);
             const insufficient = charge && rec.energy < 1;
             const next = charge && !insufficient ? { ...rec, energy: rec.energy - 1, energyRecoverAt: rec.energy === rec.energyMax ? now + ENERGY_INTERVAL : rec.energyRecoverAt } : rec;
             const changed = next.energy !== row.assets.energy || next.energyRecoverAt !== row.assets.energyRecoverAt;
-            if (changed || charge && !insufficient) {
+            // A read only persists actual recovered energy; schedule-only normalization stays in the response.
+            const gained = rec.energy - row.assets.energy;
+            if (opId ? changed || charge && !insufficient : gained > 0) {
                 if (!await this.players.updateEnergyIfUnchanged(row._id, row.assets, next, charge && !insufficient ? opId : undefined))
                     continue;
             }
@@ -60,7 +62,7 @@ export class EnergyService {
                 throw new EnergyError('INSUFFICIENT_ENERGY', next);
             return next;
         }
-        const final = await this.player(playerId, platform);
+        const final = await this.player(id, platform);
         if (opId && final.recentOps?.includes(opId))
             return final.assets;
         const rec = recover(final.assets, now);

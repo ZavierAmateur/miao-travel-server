@@ -9,9 +9,11 @@ import {
   isNumericPlayerId,
   type PlayersStore,
   type PlayerDoc,
+  type IdentityDoc,
 } from "../db/players.js";
 import { hashPlatformIdentity } from "../infrastructure/persistence/IdentityHash.js";
 export interface AuthRouteOptions {
+  onLogin?(playerId:string,platform:LoginPlatform):Promise<void>;
   providers: IdentityProviders;
   players: PlayersStore;
   now?: () => number;
@@ -43,44 +45,44 @@ export function registerAuthRoutes(
       if (typeof openId !== "string" || !openId.trim())
         throw new IdentityError("AUTH_NO_IDENTITY", "MISSING_OPENID");
       const identity = { platform, appId: provider.appId, openId };
-      const identityId = hashPlatformIdentity(identity);
-      const same = (player: PlayerDoc | undefined) =>
-        player &&
-        player._id === identityId &&
-        player.platform === platform &&
-        player.appId === provider.appId &&
-        player.openId === openId;
-      let player = await options.players.getById(identityId);
+      const identityId = "i_" + hashPlatformIdentity(identity);
+      const sameIdentity = (mapping: IdentityDoc | undefined): mapping is IdentityDoc =>
+        !!mapping && mapping._id === identityId && mapping.kind === "identity" &&
+        mapping.platform === platform && mapping.appId === provider.appId &&
+        mapping.openId === openId && isNumericPlayerId(mapping.playerId);
+      let mapping = await options.players.getIdentityById(identityId);
       const time = now();
+      if (!mapping) {
+        const claim: IdentityDoc = {_id: identityId, kind: "identity",
+          playerId: await options.players.allocatePlayerId(), ...identity, createdAt: time};
+        try {
+          // Claim first so a losing race never creates an orphan player.
+          await options.players.createIdentity(claim);
+          mapping = claim;
+        } catch (error) {
+          if (!isDuplicateKey(error)) throw error;
+          mapping = await options.players.getIdentityById(identityId);
+        }
+      }
+      if (!sameIdentity(mapping)) throw new IdentityError("INTERNAL", "IDENTITY_CONFLICT");
+      const playerId = mapping.playerId, playerKey = "p_" + playerId;
+      const samePlayer = (player: PlayerDoc | undefined) =>
+        player && player.kind === "player" && player._id === playerKey && player.playerId === playerId &&
+        player.platform === platform && player.appId === provider.appId && player.openId === openId;
+      let player = await options.players.getById(playerKey);
       let isNew = false;
       if (!player) {
         try {
-          player = {
-            _id: identityId,
-            playerId: await options.players.allocatePlayerId(),
-            ...identity,
-            createdAt: time,
-            lastLoginAt: time,
-          };
+          player = {_id: playerKey, kind: "player", playerId, ...identity, createdAt: mapping.createdAt, lastLoginAt: time};
           await options.players.create(player);
           isNew = true;
         } catch (error) {
           if (!isDuplicateKey(error)) throw error;
-          player = await options.players.getById(identityId);
-          if (!same(player))
-            throw new IdentityError("INTERNAL", "IDENTITY_CONFLICT");
+          player = await options.players.getById(playerKey);
         }
-      } else if (!same(player))
-        throw new IdentityError("INTERNAL", "IDENTITY_CONFLICT");
-      if (!player) throw new IdentityError("INTERNAL", "PLAYER_NOT_FOUND");
-      if (player.playerId === undefined) {
-        const allocated = await options.players.allocatePlayerId();
-        if (await options.players.assignPlayerIdIfMissing(identityId, allocated)) player = { ...player, playerId: allocated };
-        else player = await options.players.getById(identityId);
       }
-      if (!same(player) || !isNumericPlayerId(player?.playerId)) throw new IdentityError("INTERNAL", "PLAYER_ID_INVALID");
-      const playerId = player.playerId;
-      if (!isNew) await options.players.updateLastLogin(identityId, time);
+      if (!samePlayer(player)) throw new IdentityError("INTERNAL", "PLAYER_IDENTITY_CONFLICT");
+      if (!isNew) await options.players.updateLastLogin(playerKey, time);
       const issuedAt = Math.floor(time / 1000),
         expires = issuedAt + 7 * 86400;
       const token = await reply.jwtSign({
@@ -89,7 +91,8 @@ export function registerAuthRoutes(
         iat: issuedAt,
         exp: expires,
       });
-      return { token, playerId, platform, expiresAt: expires * 1000, isNew };
+      await options.onLogin?.(playerId,platform);
+      return { token, playerId, platform, expiresAt: expires * 1000, isNew, ...(platform === "wechat" ? {openId} : {}) };
     } catch (error) {
       const code = error instanceof IdentityError ? error.code : "INTERNAL";
       // Do not log raw provider/HTTP errors: they can contain secret-bearing URLs.

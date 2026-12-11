@@ -1,0 +1,25 @@
+import type {FastifyInstance} from 'fastify';
+import type {PlayersStore} from '../db/players.js';
+import {ProgressError, ProgressService} from '../domain/progress/ProgressService.js';
+import {assetIdentity} from './assetsRoutes.js';
+
+export function registerProgressRoutes(app: FastifyInstance, players: PlayersStore, now?: () => number, project?: (playerId:string,platform:"wechat"|"douyin")=>Promise<void>): void {
+  const progress = new ProgressService(players, now);
+  app.post('/v1/saves/sync', async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    let identity;
+    try { identity = await assetIdentity(request); }
+    catch { return reply.code(401).send({code: 'AUTH_TOKEN_INVALID'}); }
+    const body = request.body as {highestClearedLevel?: unknown} | null;
+    if (!body || typeof body !== 'object' || Array.isArray(body)
+      || typeof body.highestClearedLevel !== 'number' || !Number.isSafeInteger(body.highestClearedLevel)
+      || body.highestClearedLevel < 0 || body.highestClearedLevel > 99999 || Object.keys(request.query ?? {}).length)
+      return reply.code(400).send({code: 'REQUEST_INVALID'});
+    try { const saved=await progress.sync('p_' + identity.playerId, identity.platform, body.highestClearedLevel); await project?.(identity.playerId,identity.platform); return saved; }
+    catch (error) {
+      if (error instanceof ProgressError && error.message === 'PLAYER_NOT_FOUND') return reply.code(404).send({code: 'PLAYER_NOT_FOUND'});
+      request.log.warn({errorName: error instanceof Error ? error.name : 'unknown'}, 'progress synchronization failed');
+      return reply.code(500).send({code: 'INTERNAL'});
+    }
+  });
+}

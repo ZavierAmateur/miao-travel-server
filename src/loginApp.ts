@@ -1,3 +1,10 @@
+import {MemoryProfiles,type ProfilesStore} from "./db/profiles.js";
+import type {LevelLeaderboardRepository} from "./domain/leaderboard/LevelLeaderboardRepository.js";
+import {InMemoryLevelLeaderboardRepository} from "./infrastructure/repositories/InMemoryLevelLeaderboardRepository.js";
+import {RebuildLeaderboardService,attemptProjection} from "./domain/leaderboard/RebuildLeaderboardService.js";
+import {registerProfileRoutes} from "./routes/profileRoutes.js";
+import {registerLeaderboardRoutes} from "./routes/leaderboardRoutes.js";
+import { registerProgressRoutes } from "./routes/progressRoutes.js";
 import { registerRunRoutes } from "./routes/runRoutes.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import jwt from "@fastify/jwt";
@@ -7,7 +14,7 @@ import {
   type AuthRouteOptions,
 } from "./routes/authRoutes.js";
 export async function buildLoginApp(
-  options: AuthRouteOptions & { jwtSecret: string; logger?: boolean },
+  options: AuthRouteOptions & { jwtSecret: string; logger?: boolean; profiles?:ProfilesStore; leaderboard?:LevelLeaderboardRepository },
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger
@@ -38,9 +45,15 @@ export async function buildLoginApp(
       capabilities: ["login", "assets", "energy-start"],
     }),
   );
-  registerAuthRoutes(app, options);
+  const profiles=options.profiles??new MemoryProfiles();
+  const ranking=new RebuildLeaderboardService(options.players,profiles,options.leaderboard??new InMemoryLevelLeaderboardRepository({rebuild:true}));
+  const project=(playerId:string,platform:"wechat"|"douyin")=>attemptProjection(()=>ranking.sync(playerId,platform),()=>app.log.warn("leaderboard projection failed"));
+  registerAuthRoutes(app, {...options,onLogin:project});
   registerAssetsRoutes(app, options.players, options.now);
   registerRunRoutes(app, options.players, options.now);
+  registerProgressRoutes(app, options.players, options.now, project);
+  registerProfileRoutes(app,profiles,ranking,options.now);
+  registerLeaderboardRoutes(app,ranking);
   await app.ready();
   return app;
 }

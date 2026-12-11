@@ -1,3 +1,6 @@
+import {CloudBaseProfiles,MemoryProfiles} from "./db/profiles.js";
+import {CloudBaseLevelLeaderboardRepository} from "./infrastructure/repositories/CloudBaseLevelLeaderboardRepository.js";
+import {InMemoryLevelLeaderboardRepository} from "./infrastructure/repositories/InMemoryLevelLeaderboardRepository.js";
 import cloudbase from "@cloudbase/js-sdk";
 import { loadLoginConfig } from "./auth/LoginConfig.js";
 import { createWechatProvider } from "./auth/wechatProvider.js";
@@ -27,6 +30,8 @@ const app = await buildLoginApp({
   players: database
     ? new CloudBasePlayers(database.collection(config.collection), database.command.exists?.(false), database.command)
     : new MemoryPlayers(),
+  profiles: database ? new CloudBaseProfiles(database.collection("rebuild_miao_player_profiles")) : new MemoryProfiles(),
+  leaderboard: database ? new CloudBaseLevelLeaderboardRepository(database.collection("rebuild_miao_level_leaderboard"),database,{rebuild:true}) : new InMemoryLevelLeaderboardRepository({rebuild:true}),
   providers: {
     wechat: createWechatProvider({
       appId: config.wxAppId,

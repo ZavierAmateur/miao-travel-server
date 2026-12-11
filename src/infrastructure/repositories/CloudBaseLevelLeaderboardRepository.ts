@@ -1,6 +1,7 @@
 import type { LevelLeaderboardEntry, LevelLeaderboardListQuery, RankedLevelLeaderboardEntry, UpsertLevelScoreCommand } from "../../domain/leaderboard/LevelLeaderboard.js";
 import type { LevelLeaderboardRepository } from "../../domain/leaderboard/LevelLeaderboardRepository.js";
 import type { CloudBaseCollectionReference, CloudBaseDatabase } from "../persistence/CloudBaseDatabase.js";
+import { isDuplicateKey } from "../../db/players.js";
 import { isMissingDocument } from "../persistence/CloudBaseErrors.js";
 
 interface LevelLeaderboardDocument extends LevelLeaderboardEntry {
@@ -11,6 +12,7 @@ export class CloudBaseLevelLeaderboardRepository implements LevelLeaderboardRepo
   constructor(
     private readonly collection: CloudBaseCollectionReference,
     private readonly database: Pick<CloudBaseDatabase, "command" | "RegExp">,
+    private readonly mode: {rebuild?: boolean} = {},
   ) {}
 
   async findByPlayerId(playerId: string): Promise<LevelLeaderboardEntry | undefined> {
@@ -24,6 +26,7 @@ export class CloudBaseLevelLeaderboardRepository implements LevelLeaderboardRepo
   }
 
   async upsertScore(command: UpsertLevelScoreCommand): Promise<LevelLeaderboardEntry> {
+    if (this.mode.rebuild) return this.upsertProgress(command);
     const current = await this.findByPlayerId(command.playerId);
     if (current && current.scoreUpdatedAt > command.updatedAt) return current;
     const entry: LevelLeaderboardEntry = {
@@ -38,6 +41,27 @@ export class CloudBaseLevelLeaderboardRepository implements LevelLeaderboardRepo
     };
     await this.collection.doc(command.playerId).set(toDocument(entry));
     return entry;
+  }
+
+  private async upsertProgress(command: UpsertLevelScoreCommand): Promise<LevelLeaderboardEntry> {
+    for (let attempt=0; attempt<3; attempt++) {
+      const current=await this.findByPlayerId(command.playerId);
+      if (current && current.platform!==command.platform) throw new Error("LEADERBOARD_PLATFORM_INVALID");
+      if (current && current.level>=command.level) return current;
+      const entry:LevelLeaderboardEntry={...command,reachedAt:command.updatedAt,scoreUpdatedAt:command.updatedAt,updatedAt:Math.max(current?.updatedAt??0,command.updatedAt),
+        nickName:current?.nickName??command.nickName,avatarUrl:current?.avatarUrl??command.avatarUrl};
+      if (!current) {
+        try {await this.collection.add({_id:command.playerId,...toDocument(entry)});return entry;}
+        catch(e) {if(isDuplicateKey(e))continue;throw e;}
+      }
+      const {level,reachedAt,scoreUpdatedAt,updatedAt,sortKey}=toDocument(entry);
+      const result=await this.collection.where({_id:command.playerId,level:current.level,scoreUpdatedAt:current.scoreUpdatedAt,updatedAt:current.updatedAt})
+        .update({level,reachedAt,scoreUpdatedAt,updatedAt,sortKey});
+      if(result.updated===1)return entry;
+    }
+    const saved=await this.findByPlayerId(command.playerId);
+    if(saved&&saved.platform===command.platform&&saved.level>=command.level)return saved;
+    throw new Error("LEADERBOARD_CONFLICT");
   }
 
   async updateProfile(playerId: string, profile: { readonly nickName: string; readonly avatarUrl: string; readonly updatedAt: number }): Promise<void> {
@@ -59,7 +83,7 @@ export class CloudBaseLevelLeaderboardRepository implements LevelLeaderboardRepo
       const entry = await this.findByPlayerId(query.playerId);
       if (!entry || (query.platform && entry.platform !== query.platform)
         || (query.nickName && !entry.nickName.toLocaleLowerCase().includes(query.nickName.toLocaleLowerCase()))) return [];
-      return this.withGlobalRanks([entry]);
+      return this.withGlobalRanks([entry], query.platform);
     }
 
     const filters: Record<string, unknown> = {};
@@ -73,23 +97,24 @@ export class CloudBaseLevelLeaderboardRepository implements LevelLeaderboardRepo
       const entry = toEntry(value);
       return entry ? [entry] : [];
     });
-    if (!query.platform && !query.nickName) {
+    if ((!query.platform || this.mode.rebuild) && !query.nickName) {
       return entries.map((entry, index) => ({ entry, rank: query.offset + index + 1 }));
     }
-    return this.withGlobalRanks(entries);
+    return this.withGlobalRanks(entries, query.platform);
   }
 
   /** 一次分桶聚合统计整页的排序区间，避免逐用户查询名次。 */
-  private async withGlobalRanks(entries: readonly LevelLeaderboardEntry[]): Promise<readonly RankedLevelLeaderboardEntry[]> {
+  private async withGlobalRanks(entries: readonly LevelLeaderboardEntry[], platform?: LevelLeaderboardListQuery["platform"]): Promise<readonly RankedLevelLeaderboardEntry[]> {
     if (entries.length === 0) return [];
+    const scope=this.mode.rebuild&&platform?{platform}:{};
     const keys = entries.map(createSortKey);
     if (entries.length === 1) {
-      const result = await this.collection.where({ sortKey: this.database.command.lt(keys[0]!) }).count();
+      const result = await this.collection.where({ ...scope, sortKey: this.database.command.lt(keys[0]!) }).count();
       if (!Number.isSafeInteger(result.total) || result.total < 0) throw new Error("排行榜名次计数响应无效");
       return [{ entry: entries[0]!, rank: result.total + 1 }];
     }
     const result = await this.collection.aggregate()
-      .match({ sortKey: { $lt: keys[keys.length - 1]! } })
+      .match({ ...scope, sortKey: { $lt: keys[keys.length - 1]! } })
       .bucket({
         groupBy: "$sortKey", boundaries: ["", ...keys], output: { count: { $sum: 1 } },
       }).end();
@@ -116,7 +141,7 @@ function toEntry(value: unknown): LevelLeaderboardEntry | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const record = value as Record<string, unknown>;
   if (typeof record.playerId !== "string"
-    || (record.platform !== "wechat" && record.platform !== "bytedance")
+    || (record.platform !== "wechat" && record.platform !== "bytedance" && record.platform !== "douyin")
     || !Number.isSafeInteger(record.level) || (record.level as number) < 1
     || typeof record.nickName !== "string" || typeof record.avatarUrl !== "string"
     || !Number.isSafeInteger(record.reachedAt) || !Number.isSafeInteger(record.scoreUpdatedAt)

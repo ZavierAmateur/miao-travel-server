@@ -1,9 +1,10 @@
+import type { LoginPlatform } from "../../auth/IdentityProvider.js";
 import type { PlatformKind } from "../../config/AppConfig.js";
 
 /** 管理后台使用的全平台闯关榜轻量投影。 */
 export interface LevelLeaderboardEntry {
   readonly playerId: string;
-  readonly platform: PlatformKind;
+  readonly platform: PlatformKind | LoginPlatform;
   readonly level: number;
   readonly nickName: string;
   readonly avatarUrl: string;
@@ -15,7 +16,7 @@ export interface LevelLeaderboardEntry {
 
 export interface UpsertLevelScoreCommand {
   readonly playerId: string;
-  readonly platform: PlatformKind;
+  readonly platform: PlatformKind | LoginPlatform;
   readonly level: number;
   readonly nickName: string;
   readonly avatarUrl: string;
@@ -26,7 +27,7 @@ export interface LevelLeaderboardListQuery {
   readonly offset: number;
   readonly limit: number;
   readonly playerId?: string;
-  readonly platform?: PlatformKind;
+  readonly platform?: PlatformKind | LoginPlatform;
   readonly nickName?: string;
 }
 

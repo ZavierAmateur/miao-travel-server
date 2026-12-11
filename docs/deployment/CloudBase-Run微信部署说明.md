@@ -1,6 +1,6 @@
 # CloudBase Run 微信后端部署说明
 
-日期：2026-09-16
+日期：2026-09-16（常驻实例策略2026-12-10更新）
 
 ## 1. 部署目标
 
@@ -8,8 +8,8 @@
 - 服务名：`miao-travel-wechat`。
 - 容器端口：`3000`。
 - 访问策略：`PUBLIC,MINIAPP`；公网仅用于运维测试，微信小游戏通过 `wx.cloud.callContainer` 调用。
-- 最小副本数：`0`，避免空闲常驻消耗试用额度。
-- 最大副本数：`1`，首版先限制资源上限；容量验收后再调整。
+- 最小副本数：`2`，全天常驻，禁止因无流量缩容到 0。
+- 最大副本数：至少`2`，实际上限按容量验收调整；夜间不降低常驻下限。
 
 ## 2. 首次部署推荐流程
 
@@ -19,7 +19,7 @@
 2. 新建容器型服务，服务名填写 `miao-travel-wechat`。
 3. 选择本地代码/文件夹上传，代码目录选择本仓库根目录；Dockerfile 路径为根目录的 `Dockerfile`。
 4. 服务端口填写 `3000`，访问类型同时启用公网访问和小程序/小游戏调用。
-5. 最小实例数填 `0`，最大实例数填 `1`。
+5. 最小实例数填 `2`，最大实例数填 `2`（或经容量验收的更高值）；不配置夜间缩到 0。
 6. 按下表配置环境变量。Secret 只在控制台填写，不复制到部署包、Git、构建日志或截图。
 7. 发布后先访问 `/health`，再执行真实 `wx.login` 联调。
 
@@ -64,8 +64,8 @@ npx -y -p @cloudbase/cli@3.8.2 tcb cloudrun deploy \
   --service-name miao-travel-wechat \
   --source . \
   --port 3000 \
-  --min-num 0 \
-  --max-num 1 \
+  --min-num 2 \
+  --max-num 2 \
   --open-access-types PUBLIC,MINIAPP \
   --wait
 ```
@@ -79,7 +79,7 @@ npx -y -p @cloudbase/cli@3.8.2 tcb cloudrun deploy \
 3. 用新鲜的 `wx.login` code 请求 `POST /v1/auth/platform-login`；code 不得写入日志或验收文档。
 4. 同一微信账号连续登录两次，playerId 相同，第二次 `isNew=false`。
 5. CloudBase `players`、`sessions` 中不存在明文 openid、unionid、token、AppSecret 或 API Key。
-6. 验证服务缩容到 0 后可以冷启动；记录首次响应耗时，但登录失败仍允许前端游客降级。
+6. 确认实际就绪实例至少 2 个，空闲10/30/60分钟后不缩到 0；单独记录首包服务端和端到端耗时。新实例就绪后再接入流量，不以游客降级代替本项验收。
 
 注意：CloudBase 按文档 ID 读取不存在记录时会抛出 `DOCUMENT_NOT_FOUND`。首次玩家登录和无效会话查询必须把该错误视为“未找到”；权限、网络、配额等错误不得按空记录吞掉。
 7. 验收完成后归档服务版本、后端 commit、前端 commit、默认域名、requestId 和测试结论，不归档 Secret。

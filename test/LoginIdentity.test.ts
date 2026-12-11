@@ -25,6 +25,7 @@ const response = (body: unknown) => async () =>
 function database() {
   const rows = new Map<string, Record<string, unknown>>();
   const history: unknown[] = [];
+  const lookups: string[] = [];
   const missing = { exists: false };
   const collection = {
     async add(value: Record<string, unknown>) {
@@ -38,6 +39,7 @@ function database() {
       return { requestId: "r" };
     },
     doc(id: string) {
+      lookups.push(id);
       return {
         async get() {
           if (!rows.has(id))
@@ -62,6 +64,7 @@ function database() {
   return {
     rows,
     history,
+    lookups,
     collection,
     store: new CloudBasePlayers(collection as never, missing),
   };
@@ -219,11 +222,12 @@ describe("identity-only HTTP login", () => {
     const data = first.json<LoginData>();
     expect(data).toMatchObject({ isNew: true, platform: "wechat" });
     expect(data.playerId).toBe("10000002");
-    const identityId = hashPlatformIdentity({ platform: "wechat", appId: "wx-one", openId: "same-open" });
+    const identityId = "p_" + data.playerId;
     expect(data.expiresAt).toBe(1800000000000 + 7 * 86400000);
     expect(Object.keys(data).sort()).toEqual([
       "expiresAt",
       "isNew",
+      "openId",
       "platform",
       "playerId",
       "token",
@@ -248,7 +252,7 @@ describe("identity-only HTTP login", () => {
       openId: "same-open",
       appId: "wx-one",
     });
-    expect(first.body).not.toContain("same-open");
+    expect(first.json<{openId:string}>().openId).toBe("same-open");
     expect(first.body).not.toContain("session_key");
   });
   it("concurrent first logins use one identity and one successful create", async () => {
@@ -259,14 +263,14 @@ describe("identity-only HTTP login", () => {
       1,
     );
     expect(results.filter((r) => r.json<LoginData>().isNew)).toHaveLength(1);
-    expect([...f.rows.values()].filter(row => row.platform)).toHaveLength(1);
+    expect([...f.rows.values()].filter(row => String(row._id).startsWith("p_"))).toHaveLength(1);
   });
   it("same openid in two platforms creates separate accounts", async () => {
     const f = await fixture();
     const a = (await login(f.app)).json<LoginData>(),
       b = (await login(f.app, "douyin")).json<LoginData>();
     expect(a.playerId).not.toBe(b.playerId);
-    expect([...f.rows.values()].filter(row => row.platform)).toHaveLength(2);
+    expect([...f.rows.values()].filter(row => String(row._id).startsWith("p_"))).toHaveLength(2);
   });
   it("does not trust an injected x-wx-openid", async () => {
     const f = await fixture();
@@ -277,7 +281,7 @@ describe("identity-only HTTP login", () => {
       payload: { platform: "wechat", code: "fresh" },
     });
     expect(r.statusCode).toBe(200);
-    expect(f.rows.get(hashPlatformIdentity({ platform: "wechat", appId: "wx-one", openId: "same-open" }))?.openId).toBe("same-open");
+    expect(f.rows.get("p_" + r.json<LoginData>().playerId)?.openId).toBe("same-open");
   });
   it("does not expose old login or cloud-save routes", async () => {
     const f = await fixture();
@@ -432,7 +436,7 @@ it("rejects platform arrays without resolving or creating a second identity", as
   expect(first.statusCode).toBe(200);
   expect(invalid.statusCode).toBe(400);
   expect(invalid.json<LoginData>().code).toBe("PLATFORM_INVALID");
-  expect([...f.rows.values()].filter(row => row.platform)).toHaveLength(1);
+  expect([...f.rows.values()].filter(row => String(row._id).startsWith("p_"))).toHaveLength(1);
 });
 
 
@@ -462,14 +466,15 @@ describe("unique eight-digit player IDs", () => {
     await expect(f.store.allocatePlayerId()).rejects.toMatchObject({code:"DATABASE_PERMISSION_DENIED"});
     expect(f.rows.size).toBe(0);
   });
-  it("assigns an existing test identity one numeric ID under concurrent logins", async () => {
+  it("does not migrate legacy hash documents while new concurrent logins share one numeric player", async () => {
     const f=await fixture(); const id=hashPlatformIdentity({platform:"wechat",appId:"wx-one",openId:"same-open"});
     f.rows.set(id,{_id:id,platform:"wechat",appId:"wx-one",openId:"same-open",createdAt:123,lastLoginAt:123});
     const replies=await Promise.all([login(f.app),login(f.app)]);
     expect(replies.map(r=>r.statusCode)).toEqual([200,200]);
     const ids=replies.map(r=>r.json<LoginData>().playerId);
     expect(new Set(ids).size).toBe(1);expect(ids[0]).toMatch(/^[1-9]\d{7}$/);
-    expect(replies.every(r=>r.json<LoginData>().isNew===false)).toBe(true);
+    expect(replies.filter(r=>r.json<LoginData>().isNew)).toHaveLength(1);
+    expect(f.rows.get("p_"+ids[0])?.playerId).toBe(ids[0]);
     expect(f.rows.get(id)?.createdAt).toBe(123);
     expect((await login(f.app)).json<LoginData>().playerId).toBe(ids[0]);
   });
@@ -477,7 +482,7 @@ describe("unique eight-digit player IDs", () => {
     const f=await fixture(); const a=(await login(f.app)).json<LoginData>(); const b=(await login(f.app,"douyin")).json<LoginData>();
     expect(a.playerId).toBe("10000002");expect(b.playerId).toBe("10000003");
     expect(f.app.jwt.verify(a.token)).toMatchObject({playerId:a.playerId});expect(f.app.jwt.verify(b.token)).toMatchObject({playerId:b.playerId});
-    expect(f.rows.get(hashPlatformIdentity({platform:"wechat",appId:"wx-one",openId:"same-open"}))?.playerId).toBe(a.playerId);
+    expect(f.rows.get("p_"+a.playerId)?.playerId).toBe(a.playerId);
   });
 });
 
@@ -493,7 +498,28 @@ it("does not return a number unless its conditional counter update wins", async 
  await expect(f.store.allocatePlayerId()).rejects.toThrow("PLAYER_ID_COUNTER_BUSY");
 });
 it("refuses a corrupt stored true playerId without creating another identity", async () => {
- const f=await fixture();await login(f.app);const key=hashPlatformIdentity({platform:"wechat",appId:"wx-one",openId:"same-open"});f.rows.get(key)!.playerId="100000000";
+ const f=await fixture();await login(f.app);const key="i_"+hashPlatformIdentity({platform:"wechat",appId:"wx-one",openId:"same-open"});f.rows.get(key)!.playerId="100000000";
  const r=await login(f.app);expect(r.statusCode).toBe(500);expect(r.json<LoginData>()).toEqual({code:"INTERNAL"});
- expect([...f.rows.values()].filter(row=>row.platform)).toHaveLength(1);
+ expect([...f.rows.values()].filter(row=>String(row._id).startsWith("p_"))).toHaveLength(1);
+});
+
+it("repeat login reads mapping before player and preserves player data",async()=>{
+ const f=await fixture();const data=(await login(f.app)).json<LoginData>();
+ const mapping="i_"+hashPlatformIdentity({platform:"wechat",appId:"wx-one",openId:"same-open"});
+ f.rows.get("p_"+data.playerId)!.assets={coins:0,energy:7,energyMax:10,energyRecoverAt:1800000300000};
+ f.lookups.length=0;
+ expect((await login(f.app)).json<LoginData>()).toMatchObject({playerId:data.playerId,isNew:false});
+ expect(f.lookups).toEqual([mapping,"p_"+data.playerId,"p_"+data.playerId]);
+ expect(f.rows.get("p_"+data.playerId)!.assets).toEqual({coins:0,energy:7,energyMax:10,energyRecoverAt:1800000300000});
+});
+it.each([{kind:"player"},{playerId:"hash"},{platform:"douyin"},{appId:"other"},{openId:"other"}])("refuses a corrupt identity mapping %j without another player",async patch=>{
+ const f=await fixture();await login(f.app);
+ const key="i_"+hashPlatformIdentity({platform:"wechat",appId:"wx-one",openId:"same-open"});
+ Object.assign(f.rows.get(key)!,patch);const before=f.rows.size;
+ expect((await login(f.app)).statusCode).toBe(500);expect(f.rows.size).toBe(before);
+});
+it.each([{kind:"identity"},{playerId:"10000003"},{platform:"douyin"},{appId:"other"},{openId:"other"}])("refuses a player that does not belong to its mapping %j",async patch=>{
+ const f=await fixture();await login(f.app);Object.assign(f.rows.get("p_10000002")!,patch);
+ expect((await login(f.app)).statusCode).toBe(500);
+ expect([...f.rows.values()].filter(row=>String(row._id).startsWith("p_"))).toHaveLength(1);
 });

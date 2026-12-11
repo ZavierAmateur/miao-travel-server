@@ -2,6 +2,7 @@ import type { LevelLeaderboardEntry, LevelLeaderboardListQuery, RankedLevelLeade
 import type { LevelLeaderboardRepository } from "../../domain/leaderboard/LevelLeaderboardRepository.js";
 
 export class InMemoryLevelLeaderboardRepository implements LevelLeaderboardRepository {
+  constructor(private readonly mode: {rebuild?:boolean} = {}) {}
   private readonly entries = new Map<string, LevelLeaderboardEntry>();
 
   findByPlayerId(playerId: string): Promise<LevelLeaderboardEntry | undefined> {
@@ -10,13 +11,14 @@ export class InMemoryLevelLeaderboardRepository implements LevelLeaderboardRepos
 
   upsertScore(command: UpsertLevelScoreCommand): Promise<LevelLeaderboardEntry> {
     const current = this.entries.get(command.playerId);
-    if (current && current.scoreUpdatedAt > command.updatedAt) return Promise.resolve(current);
+    if (this.mode.rebuild && current && current.level>=command.level) return Promise.resolve(current);
+    if (!this.mode.rebuild && current && current.scoreUpdatedAt > command.updatedAt) return Promise.resolve(current);
     const entry: LevelLeaderboardEntry = {
       playerId: command.playerId,
       platform: command.platform,
       level: command.level,
-      nickName: command.nickName,
-      avatarUrl: command.avatarUrl,
+      nickName: this.mode.rebuild && current ? current.nickName : command.nickName,
+      avatarUrl: this.mode.rebuild && current ? current.avatarUrl : command.avatarUrl,
       reachedAt: current?.level === command.level ? current.reachedAt : command.updatedAt,
       scoreUpdatedAt: command.updatedAt,
       updatedAt: Math.max(current?.updatedAt ?? 0, command.updatedAt),
@@ -39,7 +41,7 @@ export class InMemoryLevelLeaderboardRepository implements LevelLeaderboardRepos
   }
 
   list(query: LevelLeaderboardListQuery): Promise<readonly RankedLevelLeaderboardEntry[]> {
-    const sorted = [...this.entries.values()].sort((left, right) =>
+    const sorted = [...this.entries.values()].filter(entry=>!this.mode.rebuild || !query.platform || entry.platform===query.platform).sort((left, right) =>
       right.level - left.level
       || left.reachedAt - right.reachedAt
       || left.playerId.localeCompare(right.playerId));
