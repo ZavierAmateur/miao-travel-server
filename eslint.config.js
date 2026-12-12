@@ -8,6 +8,11 @@ export default tseslint.config(
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {
+    ...tseslint.configs.disableTypeChecked,
+    files: ["tools/**/*.mjs"],
+    languageOptions: {globals: {process: "readonly", console: "readonly"}},
+  },
+  {
     files: ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"],
     languageOptions: {
       parserOptions: {

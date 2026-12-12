@@ -22,7 +22,9 @@ export interface PlayerDoc {
   playerId: string;
   platform: LoginPlatform;
   appId: string;
-  openId: string;
+  openId?: string;
+  /** Verified SHA256 of [platform, appId, openId]; supports pre-created identities. */
+  identityHash?: string;
   createdAt: number;
   lastLoginAt: number;
   assets?: unknown;
@@ -40,7 +42,9 @@ export interface IdentityDoc {
   playerId: string;
   platform: LoginPlatform;
   appId: string;
-  openId: string;
+  openId?: string;
+  /** Verified SHA256 of [platform, appId, openId]; supports pre-created identities. */
+  identityHash?: string;
   createdAt: number;
 }
 export const PLAYER_ID_COUNTER = "_player_id_counter";

@@ -47,16 +47,20 @@ export function registerAuthRoutes(
       if (typeof openId !== "string" || !openId.trim())
         throw new IdentityError("AUTH_NO_IDENTITY", "MISSING_OPENID");
       const identity = { platform, appId: provider.appId, openId };
-      const identityId = "i_" + hashPlatformIdentity(identity);
+      const identityHash = hashPlatformIdentity(identity);
+      const identityId = "i_" + identityHash;
+      const ownsIdentity = (row: {openId?: string; identityHash?: string}) =>
+        (row.identityHash === undefined || row.identityHash === identityHash) &&
+        (row.openId === undefined ? row.identityHash === identityHash : row.openId === openId);
       const sameIdentity = (mapping: IdentityDoc | undefined): mapping is IdentityDoc =>
         !!mapping && mapping._id === identityId && mapping.kind === "identity" &&
         mapping.platform === platform && mapping.appId === provider.appId &&
-        mapping.openId === openId && isNumericPlayerId(mapping.playerId);
+        ownsIdentity(mapping) && isNumericPlayerId(mapping.playerId);
       let mapping = await options.players.getIdentityById(identityId);
       const time = now();
       if (!mapping) {
         const claim: IdentityDoc = {_id: identityId, kind: "identity",
-          playerId: await options.players.allocatePlayerId(), ...identity, createdAt: time};
+          playerId: await options.players.allocatePlayerId(), ...identity, identityHash, createdAt: time};
         try {
           // Claim first so a losing race never creates an orphan player.
           await options.players.createIdentity(claim);
@@ -70,12 +74,12 @@ export function registerAuthRoutes(
       const playerId = mapping.playerId, playerKey = "p_" + playerId;
       const samePlayer = (player: PlayerDoc | undefined) =>
         player && player.kind === "player" && player._id === playerKey && player.playerId === playerId &&
-        player.platform === platform && player.appId === provider.appId && player.openId === openId;
+        player.platform === platform && player.appId === provider.appId && ownsIdentity(player);
       let player = await options.players.getById(playerKey);
       let isNew = false;
       if (!player) {
         try {
-          player = {_id: playerKey, kind: "player", playerId, ...identity, createdAt: mapping.createdAt, lastLoginAt: time,assets:initialPlayerAssets(),wallet:initialWallet()};
+          player = {_id: playerKey, kind: "player", playerId, ...identity, identityHash, createdAt: mapping.createdAt, lastLoginAt: time,assets:initialPlayerAssets(),wallet:initialWallet()};
           await options.players.create(player);
           isNew = true;
         } catch (error) {

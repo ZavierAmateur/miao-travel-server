@@ -47,12 +47,13 @@ if (adminConfig) {
 const app = await buildLoginApp({
   ...(admin ? {admin} : {}),
   jwtSecret: config.jwtSecret,
+  environment: config.environment,
   logger: true,
   players: database
     ? new CloudBasePlayers(database.collection(config.collection), database.command.exists?.(false), database.command)
     : new MemoryPlayers(),
-  profiles: database ? new CloudBaseProfiles(database.collection("rebuild_miao_player_profiles")) : new MemoryProfiles(),
-  leaderboard: database ? new CloudBaseLevelLeaderboardRepository(database.collection("rebuild_miao_level_leaderboard"),database,{rebuild:true}) : new InMemoryLevelLeaderboardRepository({rebuild:true}),
+  profiles: database ? new CloudBaseProfiles(database.collection(config.profilesCollection)) : new MemoryProfiles(),
+  leaderboard: database ? new CloudBaseLevelLeaderboardRepository(database.collection(config.leaderboardCollection),database,{rebuild:true}) : new InMemoryLevelLeaderboardRepository({rebuild:true}),
   providers: {
     wechat: createWechatProvider({
       appId: config.wxAppId,

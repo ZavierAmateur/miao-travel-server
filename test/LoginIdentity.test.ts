@@ -547,3 +547,30 @@ it("recovers only a genuine resolved duplicate when another allocator bootstraps
   }};
   expect(await new CloudBasePlayers(collection as never).allocatePlayerId()).toBe("10000003");
 });
+
+
+describe("pre-created verified hash identities",()=>{
+ const identity={platform:"wechat",appId:"wx-one",openId:"same-open"};
+ const hash=hashPlatformIdentity(identity),id="10000020";
+ const mapping={_id:"i_"+hash,kind:"identity",playerId:id,platform:"wechat",appId:"wx-one",identityHash:hash,createdAt:1};
+ const seeded={_id:"p_"+id,kind:"player",playerId:id,platform:"wechat",appId:"wx-one",identityHash:hash,createdAt:1,lastLoginAt:1,
+  assets:{coins:595,energy:10,energyMax:10,energyRecoverAt:0,tools:{undo:0,refresh:0,hint:0,noAd:0}},rewards:{sevenSign:{progress:0,lastDate:"",firstSevenGot:false},toolOps:{opIds:[]}},wallet:{version:2,revision:0,clientSeq:0,lastClientReceipt:null},save:{highestClearedLevel:10,saveUpdatedAt:1}};
+ it("logs directly into a fully populated formal player without importing or creating assets",async()=>{
+  const f=await fixture();f.rows.set(mapping._id,structuredClone(mapping));f.rows.set(seeded._id,structuredClone(seeded));
+  for(let i=0;i<2;i++){
+   const r=await login(f.app);expect(r.statusCode).toBe(200);expect(r.json()).toMatchObject({playerId:id,isNew:false,openId:"same-open"});
+   const a=await f.app.inject({url:"/v1/assets",headers:{"x-miao-wallet-version":"2",authorization:"Bearer "+r.json<{token:string}>().token}});
+   expect(a.statusCode).toBe(200);expect(a.json()).toMatchObject({coins:595});
+  }
+  expect(f.history).toEqual([]);expect(f.rows.get(seeded._id)).toMatchObject({assets:seeded.assets,wallet:seeded.wallet,save:seeded.save});
+  expect(new Set(f.lookups)).toEqual(new Set([mapping._id,seeded._id]));
+ });
+ it.each(["wrong-hash","missing-hash","wrong-openid"])("rejects %s without altering the populated account",async fault=>{
+  const f=await fixture(),m={...mapping},p:Record<string,unknown>=structuredClone(seeded);
+  if(fault==="wrong-hash")p.identityHash="0".repeat(64);
+  if(fault==="missing-hash")delete p.identityHash;
+  if(fault==="wrong-openid")p.openId="someone-else";
+  f.rows.set(mapping._id,m);f.rows.set(seeded._id,p);
+  expect((await login(f.app)).statusCode).toBe(500);expect(f.rows.get(seeded._id)).toEqual(p);expect(f.history).toEqual([]);
+ });
+});

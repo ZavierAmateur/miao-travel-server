@@ -1,3 +1,5 @@
+import {createHmac} from "node:crypto";
+import type {RebuildEnvironment} from "./db/RebuildDataTarget.js";
 import { registerRebuildAdmin, type RebuildAdminOptions } from "./admin/RebuildAdminRoutes.js";
 import {MemoryProfiles,type ProfilesStore} from "./db/profiles.js";
 import type {LevelLeaderboardRepository} from "./domain/leaderboard/LevelLeaderboardRepository.js";
@@ -15,7 +17,7 @@ import {
   type AuthRouteOptions,
 } from "./routes/authRoutes.js";
 export async function buildLoginApp(
-  options: AuthRouteOptions & { jwtSecret: string; logger?: boolean; profiles?:ProfilesStore; leaderboard?:LevelLeaderboardRepository; admin?:RebuildAdminOptions },
+  options: AuthRouteOptions & { environment?: RebuildEnvironment; jwtSecret: string; logger?: boolean; profiles?:ProfilesStore; leaderboard?:LevelLeaderboardRepository; admin?:RebuildAdminOptions },
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger
@@ -25,7 +27,11 @@ export async function buildLoginApp(
     trustProxy: ["127.0.0.1", "::1"],
   });
   await app.register(jwt, {
-    secret: options.jwtSecret,
+    // The historical test key remains valid. Formal signatures have their own context,
+    // so accidentally reusing a base secret cannot authenticate a test player in formal.
+    secret: options.environment === "production"
+      ? createHmac("sha256",options.jwtSecret).update("miao-game:production:v1").digest("base64url")
+      : options.jwtSecret,
     sign: { algorithm: "HS256" },
     verify: { algorithms: ["HS256"] },
   });

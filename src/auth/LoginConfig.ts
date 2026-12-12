@@ -1,3 +1,4 @@
+import {rebuildDataTarget, type RebuildEnvironment} from "../db/RebuildDataTarget.js";
 export interface LoginConfig {
   jwtSecret: string;
   wxAppId: string;
@@ -7,7 +8,10 @@ export interface LoginConfig {
   host: string;
   port: number;
   driver: "memory" | "cloudbase-http";
+  environment: RebuildEnvironment;
   collection: string;
+  profilesCollection: string;
+  leaderboardCollection: string;
   cloudEnv: string;
   region: string;
   apiKey: string;
@@ -19,6 +23,8 @@ export function loadLoginConfig(
 ): LoginConfig {
   const text = (key: string) => env[key]?.trim() ?? "";
   const driver = text("PERSISTENCE_DRIVER") || "cloudbase-http";
+  const environment = text("APP_ENV") || (driver === "memory" ? "test" : "");
+  if (environment !== "test" && environment !== "production") throw new Error("APP_ENV must be test or production");
   const config = {
     jwtSecret: text("JWT_SECRET"),
     wxAppId: text("WX_APPID"),
@@ -28,7 +34,7 @@ export function loadLoginConfig(
     host: text("HOST") || "0.0.0.0",
     port: Number(text("PORT") || "3000"),
     driver,
-    collection: "rebuild_miao_players",
+    ...rebuildDataTarget(environment),
     cloudEnv: text("CLOUDBASE_ENV_ID"),
     region: text("CLOUDBASE_REGION"),
     apiKey:
