@@ -34,7 +34,7 @@ export class AdminAuthService {
 
   async ensureBootstrapAdmin(account: string, password: string, displayName: string): Promise<void> {
     const normalized = normalizeAccount(account);
-    if (password.length < 12) throw new Error("ADMIN_BOOTSTRAP_PASSWORD 至少需要 12 个字符");
+    if (password.length < 8) throw new Error("ADMIN_BOOTSTRAP_PASSWORD 至少需要 8 个字符");
     if (await this.options.users.findByAccount(normalized)) return;
     const now = this.now();
     await this.options.users.save({

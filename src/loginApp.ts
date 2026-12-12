@@ -1,3 +1,4 @@
+import { registerRebuildAdmin, type RebuildAdminOptions } from "./admin/RebuildAdminRoutes.js";
 import {MemoryProfiles,type ProfilesStore} from "./db/profiles.js";
 import type {LevelLeaderboardRepository} from "./domain/leaderboard/LevelLeaderboardRepository.js";
 import {InMemoryLevelLeaderboardRepository} from "./infrastructure/repositories/InMemoryLevelLeaderboardRepository.js";
@@ -14,13 +15,14 @@ import {
   type AuthRouteOptions,
 } from "./routes/authRoutes.js";
 export async function buildLoginApp(
-  options: AuthRouteOptions & { jwtSecret: string; logger?: boolean; profiles?:ProfilesStore; leaderboard?:LevelLeaderboardRepository },
+  options: AuthRouteOptions & { jwtSecret: string; logger?: boolean; profiles?:ProfilesStore; leaderboard?:LevelLeaderboardRepository; admin?:RebuildAdminOptions },
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger
-      ? { redact: ["req.headers.authorization", "req.body.code"] }
+      ? { redact: ["req.headers.authorization", "req.headers.cookie", 'res.headers["set-cookie"]', "req.body.code", "req.body.password"] }
       : false,
     bodyLimit: 16384,
+    trustProxy: ["127.0.0.1", "::1"],
   });
   await app.register(jwt, {
     secret: options.jwtSecret,
@@ -46,7 +48,8 @@ export async function buildLoginApp(
     }),
   );
   const profiles=options.profiles??new MemoryProfiles();
-  const ranking=new RebuildLeaderboardService(options.players,profiles,options.leaderboard??new InMemoryLevelLeaderboardRepository({rebuild:true}));
+  const leaderboard=options.leaderboard??new InMemoryLevelLeaderboardRepository({rebuild:true});
+  const ranking=new RebuildLeaderboardService(options.players,profiles,leaderboard);
   const project=(playerId:string,platform:"wechat"|"douyin")=>attemptProjection(()=>ranking.sync(playerId,platform),()=>app.log.warn("leaderboard projection failed"));
   registerAuthRoutes(app, {...options,onLogin:project});
   registerAssetsRoutes(app, options.players, options.now);
@@ -54,6 +57,7 @@ export async function buildLoginApp(
   registerProgressRoutes(app, options.players, options.now, project);
   registerProfileRoutes(app,profiles,ranking,options.now);
   registerLeaderboardRoutes(app,ranking);
+  if(options.admin) await registerRebuildAdmin(app,options.admin,profiles,leaderboard,options.players,options.now??Date.now);
   await app.ready();
   return app;
 }

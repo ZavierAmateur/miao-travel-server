@@ -37,7 +37,22 @@ export class CloudBaseAdminSessionRepository implements AdminSessionRepository {
 
 export class CloudBaseAdminAuditRepository implements AdminAuditRepository {
   constructor(private readonly collection: CloudBaseCollectionReference) {}
-  async append(log: AdminAuditLog): Promise<void> { await this.collection.doc(log.id).set(log); }
+  async has(id: string): Promise<boolean> {
+    try {
+      const result = await this.collection.doc(id).get();
+      if (result.code === "DOCUMENT_NOT_FOUND") return false;
+      if (result.code || !Array.isArray(result.data)) throw new Error("ADMIN_AUDIT_READ_FAILED");
+      return result.data.length > 0;
+    } catch (error) {
+      const code = (error as {code?:unknown} | undefined)?.code;
+      if ((code === undefined || code === "DOCUMENT_NOT_FOUND") && isMissingDocument(error)) return false;
+      throw error;
+    }
+  }
+  async append(log: AdminAuditLog): Promise<void> {
+    const result = await this.collection.doc(log.id).set(log);
+    if (result.code) throw new Error("ADMIN_AUDIT_WRITE_FAILED");
+  }
 }
 
 export class CloudBaseAdminErrorLogRepository implements AdminErrorLogRepository {

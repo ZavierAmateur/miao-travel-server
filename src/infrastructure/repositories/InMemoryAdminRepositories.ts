@@ -18,7 +18,13 @@ export class InMemoryAdminSessionRepository implements AdminSessionRepository {
 
 export class InMemoryAdminAuditRepository implements AdminAuditRepository {
   readonly logs: AdminAuditLog[] = [];
-  append(log: AdminAuditLog): Promise<void> { this.logs.push(log); return Promise.resolve(); }
+  has(id: string): Promise<boolean> { return Promise.resolve(this.logs.some(log => log.id === id)); }
+  append(log: AdminAuditLog): Promise<void> {
+    const existing = this.logs.findIndex(entry => entry.id === log.id);
+    if (existing < 0) this.logs.push(log);
+    else this.logs[existing] = log;
+    return Promise.resolve();
+  }
 }
 
 export class InMemoryAdminErrorLogRepository implements AdminErrorLogRepository {

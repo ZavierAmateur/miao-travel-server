@@ -8,6 +8,7 @@ export type AdminRole = typeof AdminRole[keyof typeof AdminRole];
 export const AdminPermission = Object.freeze({
   MetricsRead: "metrics:read",
   PlayerRead: "player:read",
+  AssetsAdjust: "assets:adjust",
   PlayerBan: "player:ban",
   SaveRead: "save:read",
   SaveRollback: "save:rollback",

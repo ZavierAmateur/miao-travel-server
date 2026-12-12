@@ -30,7 +30,7 @@ it("assets and starts read only p_ derived from JWT playerId",async()=>{
  const calls:string[]=[]; const read=f.players.getById.bind(f.players);
  vi.spyOn(f.players,"getById").mockImplementation(id=>{calls.push(id);return read(id);});
  const token=f.app.jwt.sign({playerId:"10000002",platform:"wechat",_id:"p_10000003"});
- const headers={authorization:"Bearer "+token};
+ const headers={"x-miao-wallet-version":"2",authorization:"Bearer "+token};
  expect((await f.app.inject({url:"/v1/assets",headers})).statusCode).toBe(200);
  expect((await f.app.inject({url:"/v1/runs/start",method:"POST",headers,payload:{opId:randomUUID(),levelId:"1"}})).json()).toMatchObject({energy:9,cost:1});
  expect(calls.length).toBeGreaterThan(0);expect(calls.every(id=>id==="p_10000002")).toBe(true);
@@ -63,8 +63,8 @@ it("database reset cutover with a new signing key rejects the previous owner's t
  apps.push(replacement);
  const fresh=(await replacement.inject({method:"POST",url:"/v1/auth/login",payload:{platform:"wechat",code:"fresh"}})).json<{token:string;playerId:string}>();
  expect(fresh.playerId).toBe(old.playerId);
- const headers={authorization:"Bearer "+old.token};
+ const headers={"x-miao-wallet-version":"2",authorization:"Bearer "+old.token};
  expect((await replacement.inject({url:"/v1/assets",headers})).statusCode).toBe(401);
  expect((await replacement.inject({url:"/v1/runs/start",method:"POST",headers,payload:{opId:randomUUID(),levelId:"1"}})).statusCode).toBe(401);
- expect((await replacement.inject({url:"/v1/assets",headers:{authorization:"Bearer "+fresh.token}})).statusCode).toBe(200);
+ expect((await replacement.inject({url:"/v1/assets",headers:{"x-miao-wallet-version":"2",authorization:"Bearer "+fresh.token}})).statusCode).toBe(200);
 });

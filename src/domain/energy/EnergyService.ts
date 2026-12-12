@@ -1,5 +1,6 @@
+import {allowInitialAssets,requireWallet} from '../gold/WalletModel.js';
 import type { LoginPlatform } from '../../auth/IdentityProvider.js';
-import type { PlayerAssets, PlayerDoc, PlayersStore } from '../../db/players.js';
+import { initialPlayerAssets, type PlayerAssets, type PlayerDoc, type PlayersStore } from '../../db/players.js';
 export const ENERGY_INTERVAL = 300000;
 export class EnergyError extends Error {
     constructor(public readonly code: string, public readonly assets?: PlayerAssets) { super(code); }
@@ -8,7 +9,8 @@ export function validAssets(value: unknown): value is PlayerAssets {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         return false;
     const a = value as PlayerAssets;
-    return Number.isSafeInteger(a.coins) && a.coins >= 0 && a.energyMax === 10 && Number.isSafeInteger(a.energy) && a.energy >= 0 && a.energy <= 10 && Number.isSafeInteger(a.energyRecoverAt) && (a.energyRecoverAt >= 0 || a.energy < 10);
+    return Number.isSafeInteger(a.coins) && a.coins >= 0 && a.energyMax === 10 && Number.isSafeInteger(a.energy) && a.energy >= 0 && a.energy <= 10 && Number.isSafeInteger(a.energyRecoverAt) && (a.energyRecoverAt >= 0 || a.energy < 10)
+        && (a.adminRevision === undefined || Number.isSafeInteger(a.adminRevision) && a.adminRevision >= 0);
 }
 export function recover(a: PlayerAssets, now: number): PlayerAssets {
     if (a.energy >= a.energyMax)
@@ -20,7 +22,12 @@ export function recover(a: PlayerAssets, now: number): PlayerAssets {
     const gained = 1 + Math.floor((now - a.energyRecoverAt) / ENERGY_INTERVAL), energy = Math.min(a.energyMax, a.energy + gained);
     return { ...a, energy, energyRecoverAt: energy === a.energyMax ? 0 : a.energyRecoverAt + gained * ENERGY_INTERVAL };
 }
-export function energyFields(a: PlayerAssets) { return { energy: a.energy, energyMax: a.energyMax, energyRecoverAt: a.energyRecoverAt }; }
+export function adminAssetFields(a: PlayerAssets) {
+    return a.adminRevision===undefined ? {} : {adminRevision:a.adminRevision};
+}
+export function energyFields(a: PlayerAssets) {
+    return { energy: a.energy, energyMax: a.energyMax, energyRecoverAt: a.energyRecoverAt, ...adminAssetFields(a) };
+}
 export class EnergyService {
     constructor(private players: PlayersStore, private now: () => number = Date.now) { }
     private async player(id: string, platform: LoginPlatform): Promise<PlayerDoc & {
@@ -29,19 +36,19 @@ export class EnergyService {
         let row = await this.players.getById(id);
         if (!row || row.platform !== platform)
             throw new EnergyError('PLAYER_NOT_FOUND');
-        if (row._id !== id || row.platform !== platform)
+        if (row._id !== id || row.kind !== 'player' || row.platform !== platform)
             throw new EnergyError('INTERNAL');
         if (row.assets === undefined) {
+            allowInitialAssets(row);
             if (await this.players.initializeAssetsIfMissing(row._id))
-                row = { ...row, assets: { coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0 } };
+                row = { ...row, assets: initialPlayerAssets() };
             else
                 row = await this.players.getById(row._id);
         }
-        if (!row || row._id !== id || row.platform !== platform || !validAssets(row.assets) || (row.recentOps !== undefined && (!Array.isArray(row.recentOps) || row.recentOps.some(v => typeof v !== 'string'))))
+        if (!row || row._id !== id || row.kind !== 'player' || row.platform !== platform || !validAssets(row.assets) || (row.recentOps !== undefined && (!Array.isArray(row.recentOps) || row.recentOps.some(v => typeof v !== 'string'))))
             throw new EnergyError('INTERNAL');
-        return row as PlayerDoc & {
-            assets: PlayerAssets;
-        };
+        requireWallet(row);
+        return row;
     }
     read(id: string, platform: LoginPlatform) { return this.change(id, platform); }
     start(id: string, platform: LoginPlatform, opId: string) { return this.change(id, platform, opId); }

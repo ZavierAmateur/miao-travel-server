@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { PlayersStore } from '../db/players.js';
 import { EnergyError, EnergyService, energyFields } from '../domain/energy/EnergyService.js';
-import { assetIdentity } from './assetsRoutes.js';
+import { assetIdentity, versionTwo } from './assetsRoutes.js';
 export function registerRunRoutes(app: FastifyInstance, players: PlayersStore, now?: () => number): void {
     const energy = new EnergyService(players, now);
     app.post('/v1/runs/start', async (request, reply) => {
@@ -13,6 +13,7 @@ export function registerRunRoutes(app: FastifyInstance, players: PlayersStore, n
         catch {
             return reply.code(401).send({ code: 'AUTH_TOKEN_INVALID' });
         }
+        if(!versionTwo(request))return reply.code(426).send({code:'WALLET_CLIENT_UPDATE_REQUIRED'});
         const body = request.body as {
             opId?: unknown;
             levelId?: unknown;

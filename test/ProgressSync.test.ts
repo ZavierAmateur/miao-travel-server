@@ -8,11 +8,11 @@ const apps: FastifyInstance[]=[];
 afterEach(async()=>{vi.restoreAllMocks();await Promise.all(apps.splice(0).map(app=>app.close()));});
 async function fixture(){
  const players=new MemoryPlayers();
- await players.create({_id:'p_10000002',kind:'player',playerId:'10000002',platform:'wechat',appId:'wx',openId:'progress',createdAt:1,lastLoginAt:1,
+ await players.create({wallet:{version:2,revision:0,clientSeq:0,lastClientReceipt:null},_id:'p_10000002',kind:'player',playerId:'10000002',platform:'wechat',appId:'wx',openId:'progress',createdAt:1,lastLoginAt:1,
   assets:{coins:100,energy:10,energyMax:10,energyRecoverAt:0}});
  const app=await buildLoginApp({jwtSecret:'progress-only-test-abcdefghijklmnopqrstuvwxyz0123456789',players,providers:{},now:()=>1800000000000});apps.push(app);
  const token=app.jwt.sign({playerId:'10000002',platform:'wechat'});
- const sync=(value:unknown,auth=token)=>app.inject({method:'POST',url:'/v1/saves/sync',headers:{authorization:'Bearer '+auth},payload:value as object});
+ const sync=(value:unknown,auth=token)=>app.inject({method:'POST',url:'/v1/saves/sync',headers:{"x-miao-wallet-version":"2",authorization:'Bearer '+auth},payload:value as object});
  return{players,app,token,sync};
 }
 describe('highest cleared campaign progress',()=>{
@@ -27,8 +27,8 @@ describe('highest cleared campaign progress',()=>{
  it('merges competing first writes and concurrent assets without touching their sibling fields',async()=>{
   const f=await fixture(),opId='12345678-1234-4234-8234-123456789abc';
   const rs=await Promise.all([f.sync({highestClearedLevel:12}),f.sync({highestClearedLevel:8}),f.sync({highestClearedLevel:13}),
-   f.app.inject({method:'POST',url:'/v1/assets/coins',headers:{authorization:'Bearer '+f.token},payload:{balance:130}}),
-   f.app.inject({method:'POST',url:'/v1/runs/start',headers:{authorization:'Bearer '+f.token},payload:{opId,levelId:'6'}})]);
+   f.app.inject({method:'POST',url:'/v1/assets/coins/apply',headers:{"x-miao-wallet-version":"2",authorization:'Bearer '+f.token},payload:{seq:1,opId:'coin-1-earned',kind:'reward',source:'ad',delta:30}}),
+   f.app.inject({method:'POST',url:'/v1/runs/start',headers:{"x-miao-wallet-version":"2",authorization:'Bearer '+f.token},payload:{opId,levelId:'6'}})]);
   expect(rs.map(r=>r.statusCode)).toEqual([200,200,200,200,200]);
   const row=await f.players.getById('p_10000002');
   expect(row?.save).toEqual({highestClearedLevel:13,saveUpdatedAt:1800000000000});

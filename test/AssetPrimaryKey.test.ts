@@ -15,7 +15,7 @@ async function fixture() {
   expect(login.statusCode).toBe(200);
   const data = login.json<{token: string; playerId: string}>();
   const id = "p_" + data.playerId;
-  const headers = {authorization: "Bearer " + data.token};
+  const headers = {"x-miao-wallet-version":"2",authorization: "Bearer " + data.token};
   return {app, players, data, id, headers};
 }
 it("login signs the unique playerId without internal hash or document key", async () => {
@@ -38,11 +38,11 @@ it("rejects malformed playerIds even when an old hash key is supplied", async ()
   const f = await fixture();
   for (const playerId of [undefined, "", 17, "old-hash"]) {
     const token = f.app.jwt.sign({_id: f.id, playerId, platform: "wechat"});
-    const headers = {authorization: "Bearer " + token};
+    const headers = {"x-miao-wallet-version":"2",authorization: "Bearer " + token};
     expect((await f.app.inject({url: "/v1/assets", headers})).statusCode).toBe(401);
     expect((await f.app.inject({url: "/v1/runs/start", method: "POST", headers, payload: {opId: randomUUID(), levelId: "6"}})).statusCode).toBe(401);
   }
-  expect((await f.players.getById(f.id))?.assets).toBeUndefined();
+  expect((await f.players.getById(f.id))?.assets).toEqual({coins:0,energy:10,energyMax:10,energyRecoverAt:0});
 });
 it("GET reports numeric server processing time for the same measured request", async () => {
   const f = await fixture();

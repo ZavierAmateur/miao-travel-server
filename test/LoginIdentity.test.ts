@@ -523,3 +523,27 @@ it.each([{kind:"identity"},{playerId:"10000003"},{platform:"douyin"},{appId:"oth
  expect((await login(f.app)).statusCode).toBe(500);
  expect([...f.rows.values()].filter(row=>String(row._id).startsWith("p_"))).toHaveLength(1);
 });
+
+it("rejects resolved counter bootstrap or increment failures, including invalid counts", async () => {
+  const failure = {code:"DATABASE_REQUEST_FAILED",message:"write refused"};
+  const bootstrap = new CloudBasePlayers({
+    doc:()=>({get:async()=>({data:[]})}),add:async()=>failure,
+  } as never);
+  await expect(bootstrap.allocatePlayerId()).rejects.toMatchObject(failure);
+  for(const result of [{updated:1,...failure},{updated:2},{updated:-1}]){
+    const increment=new CloudBasePlayers({
+      doc:()=>({get:async()=>({data:[{value:10000005}]})}),where:()=>({update:async()=>result}),
+    } as never);
+    await expect(increment.allocatePlayerId()).rejects.toThrow();
+  }
+});
+
+it("recovers only a genuine resolved duplicate when another allocator bootstraps first",async()=>{
+  const f=database();
+  const duplicate={code:"DATABASE_REQUEST_FAILED",message:"E11000 duplicate key error index: _id_ dup key: _player_id_counter"};
+  const collection={...f.collection,async add(value:Record<string,unknown>){
+    await f.collection.add(value);
+    return duplicate;
+  }};
+  expect(await new CloudBasePlayers(collection as never).allocatePlayerId()).toBe("10000003");
+});

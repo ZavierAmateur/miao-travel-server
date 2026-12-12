@@ -1,3 +1,8 @@
+import { loadRebuildAdminConfig } from "./admin/RebuildAdminConfig.js";
+import { CloudBaseRebuildAdminPlayers } from "./admin/RebuildAdminPlayers.js";
+import type { RebuildAdminOptions } from "./admin/RebuildAdminRoutes.js";
+import { AdminAuthService } from "./domain/admin/AdminAuthService.js";
+import { CloudBaseAdminUserRepository, CloudBaseAdminSessionRepository, CloudBaseAdminAuditRepository } from "./infrastructure/repositories/CloudBaseAdminRepositories.js";
 import {CloudBaseProfiles,MemoryProfiles} from "./db/profiles.js";
 import {CloudBaseLevelLeaderboardRepository} from "./infrastructure/repositories/CloudBaseLevelLeaderboardRepository.js";
 import {InMemoryLevelLeaderboardRepository} from "./infrastructure/repositories/InMemoryLevelLeaderboardRepository.js";
@@ -24,7 +29,23 @@ const database =
           database: config.database,
         }) as CloudBaseDatabase)
     : undefined;
+const adminConfig = loadRebuildAdminConfig();
+let admin: RebuildAdminOptions | undefined;
+if (adminConfig) {
+  if (!database) throw new Error("ADMIN_REQUIRES_CLOUDBASE");
+  const prefix = "rebuild_miao_admin_" + adminConfig.environment;
+  const audits = new CloudBaseAdminAuditRepository(database.collection(prefix + "_audit_logs"));
+  const auth = new AdminAuthService({
+    users:new CloudBaseAdminUserRepository(database.collection(prefix + "_users")),
+    sessions:new CloudBaseAdminSessionRepository(database.collection(prefix + "_sessions")),
+    audits,
+  });
+  await auth.ensureBootstrapAdmin(adminConfig.account,adminConfig.password,adminConfig.displayName);
+  admin = {auth,audits,reader:new CloudBaseRebuildAdminPlayers(database.collection(config.collection),database.command),
+    environment:adminConfig.environment,webOrigin:adminConfig.webOrigin,secureCookie:true};
+}
 const app = await buildLoginApp({
+  ...(admin ? {admin} : {}),
   jwtSecret: config.jwtSecret,
   logger: true,
   players: database
@@ -45,6 +66,8 @@ const app = await buildLoginApp({
 });
 const shutdown = async () => {
   await app.close();
+  // CloudBase SDK timers can keep the process alive after Fastify drains requests.
+  process.exit(0);
 };
 process.once("SIGINT", () => {
   void shutdown();

@@ -10,8 +10,8 @@ const apps: FastifyInstance[] = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map(app => app.close())); });
 async function fixture() {
   const rows = new Map<string, Record<string, unknown>>([
-    ["p_10000002", { _id: "p_10000002", kind: "player", playerId: "10000002", platform: "wechat", appId: "wx", openId: "private-wx", createdAt: 123, lastLoginAt: 456 }],
-    ["p_10000003", { _id: "p_10000003", kind: "player", playerId: "10000003", platform: "douyin", appId: "tt", openId: "private-tt", createdAt: 123, lastLoginAt: 456 }],
+    ["p_10000002", { wallet:{version:2,revision:0,clientSeq:0,lastClientReceipt:null},_id: "p_10000002", kind: "player", playerId: "10000002", platform: "wechat", appId: "wx", openId: "private-wx", createdAt: 123, lastLoginAt: 456 }],
+    ["p_10000003", { wallet:{version:2,revision:0,clientSeq:0,lastClientReceipt:null},_id: "p_10000003", kind: "player", playerId: "10000003", platform: "douyin", appId: "tt", openId: "private-tt", createdAt: 123, lastLoginAt: 456 }],
   ]);
   const missing = { exists: false };
   let assetWrites = 0, failQuery = false, failWrite = false;
@@ -59,7 +59,7 @@ async function fixture() {
   });
   apps.push(app);
   const token = (playerId = "10000002", platform = "wechat", extra = {}) => app.jwt.sign({ playerId, platform, ...extra });
-  const get = (value = token(), url = "/v1/assets") => app.inject({ method: "GET", url, headers: { authorization: "Bearer " + value } });
+  const get = (value = token(), url = "/v1/assets") => app.inject({ method: "GET", url, headers: {"x-miao-wallet-version":"2", authorization: "Bearer " + value } });
   return { app, store, rows, token, get, writes: () => assetWrites, queryFails: () => { failQuery = true; }, writeFails: () => { failWrite = true; } };
 }
 describe("card two asset read", () => {

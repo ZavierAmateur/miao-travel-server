@@ -13,6 +13,7 @@ export interface AdminSessionRepository {
 
 export interface AdminAuditRepository {
   append(log: AdminAuditLog): Promise<void>;
+  has(id: string): Promise<boolean>;
 }
 
 export interface AdminErrorLogRepository {

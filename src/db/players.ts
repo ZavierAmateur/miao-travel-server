@@ -1,8 +1,19 @@
 import type { LoginPlatform } from "../auth/IdentityProvider.js";
 import { isMissingDocument } from "../infrastructure/persistence/CloudBaseErrors.js";
 import type { CloudBaseCollectionReference } from "../infrastructure/persistence/CloudBaseDatabase.js";
+export const REMOVE_FIELD=Symbol('remove-field');
 export interface PlayerTools {undo: number; refresh: number; hint: number; noAd: number;}
-export interface PlayerAssets { coins: number; energy: number; energyMax: number; energyRecoverAt: number; tools?: PlayerTools; }
+export interface PlayerAssets {
+  coins: number;
+  energy: number;
+  energyMax: number;
+  energyRecoverAt: number;
+  tools?: PlayerTools;
+  adminRevision?: number;
+}
+export function initialPlayerAssets(): PlayerAssets {
+  return {coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0};
+}
 export interface PlayerProgress { highestClearedLevel: number; saveUpdatedAt: number; }
 export interface PlayerAdEnergy {date: string; count: number; claimIds: string[];}
 export interface PlayerDoc {
@@ -15,8 +26,11 @@ export interface PlayerDoc {
   createdAt: number;
   lastLoginAt: number;
   assets?: unknown;
+  wallet?: unknown;
+  shopPurchases?: unknown;
   save?: unknown;
   recentOps?: string[];
+  adminAssetOps?: unknown;
   rewards?: {adEnergy?: unknown; [key: string]: unknown};
 }
 /** Login lookup only. Gameplay state belongs exclusively to p_<playerId>. */
@@ -41,7 +55,6 @@ export interface PlayersStore {
   initializeAssetsIfMissing(id: string): Promise<boolean>;
   updateProgressIfUnchanged(id: string, before: PlayerProgress | undefined, next: PlayerProgress): Promise<boolean>;
   updateAdEnergyIfUnchanged(id: string, before: PlayerAssets, reward: PlayerAdEnergy | undefined, next: PlayerAssets, nextReward: PlayerAdEnergy): Promise<boolean>;
-  updateCoinsIfUnchanged(id: string, before: number, next: number, sevenSignCoins?: number): Promise<boolean>;
   updateRewardFieldsIfUnchanged(id: string, before: Record<string, unknown>, patch: Record<string, unknown>): Promise<boolean>;
   updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean>;
   create(player: PlayerDoc): Promise<void>;
@@ -61,14 +74,18 @@ export function isDuplicateKey(error: unknown): boolean {
     )
   );
 }
+function checkPlayerWrite(result: {code?:string; message?:string}, fallback: string) {
+  if (result.code) throw Object.assign(new Error(result.message || fallback), {code:result.code});
+}
 export class CloudBasePlayers implements PlayersStore {
-  constructor(private readonly collection: CloudBaseCollectionReference, private readonly missingFieldQuery?: unknown, private readonly commands?: {neq?(value: unknown): unknown; push?(value: unknown): unknown}) {}
+  constructor(private readonly collection: CloudBaseCollectionReference, private readonly missingFieldQuery?: unknown, private readonly commands?: {neq?(value: unknown): unknown; push?(value: unknown): unknown; remove?():unknown; set?(value:unknown):unknown; eq?(value:unknown):unknown}) {}
   async allocatePlayerId(): Promise<string> {
     for (let attempt = 0; attempt < 64; attempt++) {
       const row = await this.getById(PLAYER_ID_COUNTER) as unknown as { value: unknown } | undefined;
       if (!row) {
         try {
-          await this.collection.add({ _id: PLAYER_ID_COUNTER, kind: "player-id-counter", value: 10000002 });
+          const result = await this.collection.add({ _id: PLAYER_ID_COUNTER, kind: "player-id-counter", value: 10000002 });
+          checkPlayerWrite(result, "PLAYER_ID_COUNTER_CREATE_FAILED");
           return "10000002";
         } catch (error) {
           if (!isDuplicateKey(error)) throw error;
@@ -80,7 +97,9 @@ export class CloudBasePlayers implements PlayersStore {
       const next = current + 1;
       // Conditional update grants this number to exactly one process. 10000001 stays reserved.
       const result = await this.collection.where({ _id: PLAYER_ID_COUNTER, value: current }).update({ value: next });
+      checkPlayerWrite(result, "PLAYER_ID_COUNTER_UPDATE_FAILED");
       if (result.updated === 1) return String(next);
+      if (result.updated !== 0) throw new Error("PLAYER_ID_COUNTER_UPDATE_INVALID");
     }
     throw new Error("PLAYER_ID_COUNTER_BUSY");
   }
@@ -88,7 +107,8 @@ export class CloudBasePlayers implements PlayersStore {
     return this.readDocument<IdentityDoc>(id);
   }
   async createIdentity(identity: IdentityDoc): Promise<void> {
-    await this.collection.add(identity);
+    const result=await this.collection.add(identity);
+    checkPlayerWrite(result, "IDENTITY_CREATE_FAILED");
   }
   getById(id: string): Promise<PlayerDoc | undefined> {
     return this.readDocument<PlayerDoc>(id);
@@ -96,7 +116,7 @@ export class CloudBasePlayers implements PlayersStore {
   private async readDocument<T>(id: string): Promise<T | undefined> {
     try {
       const result = await this.collection.doc(id).get();
-      if (!Array.isArray(result.data))
+      if (result.code || !Array.isArray(result.data))
         throw new Error("PLAYER_RESPONSE_INVALID");
       return result.data[0] as T | undefined;
     } catch (error) {
@@ -112,30 +132,36 @@ export class CloudBasePlayers implements PlayersStore {
   async initializeAssetsIfMissing(id: string): Promise<boolean> {
     if (this.missingFieldQuery === undefined) throw new Error("ASSET_INITIALIZATION_UNAVAILABLE");
     const result = await this.collection.where({ _id: id, assets: this.missingFieldQuery }).update({
-      assets: { coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0 },
+      assets: initialPlayerAssets(),
     });
-    if (result.updated !== 0 && result.updated !== 1) throw new Error("ASSET_INITIALIZATION_INVALID");
+    if (result.code || result.updated !== 0 && result.updated !== 1) throw new Error("ASSET_INITIALIZATION_INVALID");
     return result.updated === 1;
+  }
+  private adminRevisionFilter(value: number | undefined) {
+    if (value === undefined && this.missingFieldQuery === undefined) throw new Error("ADMIN_REVISION_CHECK_UNAVAILABLE");
+    return {"assets.adminRevision": value ?? this.missingFieldQuery};
   }
   async updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean> {
     if (next.energy < 0 || next.energy > 10) throw new Error("ENERGY_INVALID");
     if (opId && (!this.commands?.neq || !this.commands?.push)) throw new Error("ENERGY_COMMANDS_UNAVAILABLE");
     const filter = {_id: id, "assets.energy": before.energy, "assets.energyRecoverAt": before.energyRecoverAt,
+      ...this.adminRevisionFilter(before.adminRevision),
       ...(opId ? {recentOps: this.commands!.neq!(opId)} : {})};
     const patch = {"assets.energy": next.energy, "assets.energyRecoverAt": next.energyRecoverAt,
       ...(opId ? {recentOps: this.commands!.push!({each: [opId], slice: -8})} : {})};
     const result = await this.collection.where(filter).update(patch);
-    if (result.updated !== 0 && result.updated !== 1) throw new Error("ENERGY_UPDATE_INVALID");
+    if (result.code || result.updated !== 0 && result.updated !== 1) throw new Error("ENERGY_UPDATE_INVALID");
     return result.updated === 1;
   }
   async updateAdEnergyIfUnchanged(id: string, before: PlayerAssets, reward: PlayerAdEnergy | undefined, next: PlayerAssets, nextReward: PlayerAdEnergy): Promise<boolean> {
     if (reward === undefined && this.missingFieldQuery === undefined) throw new Error("AD_ENERGY_INITIALIZATION_UNAVAILABLE");
     const filter = {_id: id, "assets.energy": before.energy, "assets.energyRecoverAt": before.energyRecoverAt,
+      ...this.adminRevisionFilter(before.adminRevision),
       ...(reward === undefined ? {"rewards.adEnergy": this.missingFieldQuery}
         : {"rewards.adEnergy.date": reward.date, "rewards.adEnergy.count": reward.count})};
     const result = await this.collection.where(filter).update({"assets.energy": next.energy,
       "assets.energyRecoverAt": next.energyRecoverAt, "rewards.adEnergy": nextReward});
-    if (result.updated !== 0 && result.updated !== 1) throw new Error("AD_ENERGY_UPDATE_INVALID");
+    if (result.code || result.updated !== 0 && result.updated !== 1) throw new Error("AD_ENERGY_UPDATE_INVALID");
     return result.updated === 1;
   }
   async updateProgressIfUnchanged(id: string, before: PlayerProgress | undefined, next: PlayerProgress): Promise<boolean> {
@@ -145,31 +171,33 @@ export class CloudBasePlayers implements PlayersStore {
     const patch = before === undefined ? {save: next}
       : {"save.highestClearedLevel": next.highestClearedLevel, "save.saveUpdatedAt": next.saveUpdatedAt};
     const result = await this.collection.where(filter).update(patch);
-    if (result.updated !== 0 && result.updated !== 1) throw new Error("SAVE_UPDATE_INVALID");
+    if (result.code || result.updated !== 0 && result.updated !== 1) throw new Error("SAVE_UPDATE_INVALID");
     return result.updated === 1;
   }
   async updateRewardFieldsIfUnchanged(id: string, before: Record<string, unknown>, patch: Record<string, unknown>): Promise<boolean> {
     if (Object.values(before).includes(undefined) && this.missingFieldQuery === undefined) throw new Error("REWARD_INITIALIZATION_UNAVAILABLE");
-    const filter = Object.fromEntries(Object.entries(before).map(([key,value]) => [key, value === undefined ? this.missingFieldQuery : value]));
-    const result = await this.collection.where({_id:id,...filter}).update(patch);
-    if (result.updated !== 0 && result.updated !== 1) throw new Error("REWARD_UPDATE_INVALID");
-    return result.updated === 1;
-  }
-  async updateCoinsIfUnchanged(id: string, before: number, next: number, sevenSignCoins?: number): Promise<boolean> {
-    if (!Number.isSafeInteger(next) || next < before || before < 0) throw new Error("COINS_INVALID");
-    const result = await this.collection.where({_id: id, "assets.coins": before,
-      ...(sevenSignCoins === undefined ? {} : {"rewards.sevenSign.coins":sevenSignCoins})}).update({"assets.coins": next});
-    if (result.updated !== 0 && result.updated !== 1) throw new Error("COINS_UPDATE_INVALID");
+    const filter = Object.fromEntries(Object.entries(before).map(([key,value]) => [key, value === undefined ? this.missingFieldQuery : value && typeof value === "object" && this.commands?.eq ? this.commands.eq(value) : value]));
+    const encoded=Object.fromEntries(Object.entries(patch).map(([key,value])=>{
+      if(value===REMOVE_FIELD){
+        if(!this.commands?.remove)throw Error('REMOVE_COMMAND_UNAVAILABLE');
+        return [key,this.commands.remove()];
+      }
+      // The SDK merges nested plain objects by default. Replace complete wallet/receipt snapshots.
+      return [key,value && typeof value==='object' && !Array.isArray(value) && this.commands?.set ? this.commands.set(value) : value];
+    }));
+    const result = await this.collection.where({_id:id,...filter}).update(encoded);
+    if (result.code || result.updated !== 0 && result.updated !== 1) throw new Error("REWARD_UPDATE_INVALID");
     return result.updated === 1;
   }
   async create(player: PlayerDoc): Promise<void> {
-    await this.collection.add(player);
+    const result=await this.collection.add(player);
+    checkPlayerWrite(result, "PLAYER_CREATE_FAILED");
   }
   async updateLastLogin(id: string, time: number): Promise<void> {
     const result = await this.collection
       .where({ _id: id })
       .update({ lastLoginAt: time });
-    if (result.updated !== 1) throw new Error("PLAYER_UPDATE_FAILED");
+    if (result.code || result.updated !== 1) throw new Error("PLAYER_UPDATE_FAILED");
   }
 }
 /** Explicit local development only. CloudBase failures never fall back here. */
@@ -197,12 +225,13 @@ export class MemoryPlayers implements PlayersStore {
   initializeAssetsIfMissing(id: string): Promise<boolean> {
     const row = this.rows.get(id);
     if (!row || Object.hasOwn(row, "assets")) return Promise.resolve(false);
-    row.assets = { coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0 };
+    row.assets = initialPlayerAssets();
     return Promise.resolve(true);
   }
   updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean> {
     const row = this.rows.get(id), current = row?.assets as PlayerAssets | undefined;
-    if (!row || !current || current.energy !== before.energy || current.energyRecoverAt !== before.energyRecoverAt || (opId && row.recentOps?.includes(opId))) return Promise.resolve(false);
+    if (!row || !current || current.energy !== before.energy || current.energyRecoverAt !== before.energyRecoverAt || current.adminRevision !== before.adminRevision
+      || (opId && row.recentOps?.includes(opId))) return Promise.resolve(false);
     if (next.energy < 0 || next.energy > 10) return Promise.reject(new Error("ENERGY_INVALID"));
     row.assets = {...current, energy: next.energy, energyRecoverAt: next.energyRecoverAt};
     if (opId) row.recentOps = [...(row.recentOps ?? []), opId].slice(-8);
@@ -211,7 +240,7 @@ export class MemoryPlayers implements PlayersStore {
   updateAdEnergyIfUnchanged(id: string, before: PlayerAssets, reward: PlayerAdEnergy | undefined, next: PlayerAssets, nextReward: PlayerAdEnergy): Promise<boolean> {
     const row = this.rows.get(id), current = row?.assets as PlayerAssets | undefined;
     const previous = row?.rewards?.adEnergy as PlayerAdEnergy | undefined;
-    if (!row || !current || current.energy !== before.energy || current.energyRecoverAt !== before.energyRecoverAt
+    if (!row || !current || current.energy !== before.energy || current.energyRecoverAt !== before.energyRecoverAt || current.adminRevision !== before.adminRevision
       || (reward === undefined ? previous !== undefined : !previous || previous.date !== reward.date || previous.count !== reward.count)) return Promise.resolve(false);
     row.assets = {...current, energy: next.energy, energyRecoverAt: next.energyRecoverAt};
     row.rewards = {...row.rewards, adEnergy: structuredClone(nextReward)};
@@ -237,16 +266,9 @@ export class MemoryPlayers implements PlayersStore {
         if (!target[key] || typeof target[key] !== 'object') target[key]={};
         target=target[key] as Record<string,unknown>;
       }
-      target[keys[keys.length-1]!]=structuredClone(value);
+      if(value===REMOVE_FIELD)delete target[keys[keys.length-1]!];
+      else target[keys[keys.length-1]!]=structuredClone(value);
     }
-    return Promise.resolve(true);
-  }
-  updateCoinsIfUnchanged(id: string, before: number, next: number, sevenSignCoins?: number): Promise<boolean> {
-    const row = this.rows.get(id), current = row?.assets as PlayerAssets | undefined;
-    const signCoins=(row?.rewards?.sevenSign as {coins?:number}|undefined)?.coins;
-    if (!row || !current || current.coins !== before || (sevenSignCoins !== undefined && signCoins !== sevenSignCoins)) return Promise.resolve(false);
-    if (!Number.isSafeInteger(next) || next < before || before < 0) return Promise.reject(new Error("COINS_INVALID"));
-    row.assets = {...current, coins: next};
     return Promise.resolve(true);
   }
   create(player: PlayerDoc): Promise<void> {

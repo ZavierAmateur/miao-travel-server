@@ -1,3 +1,4 @@
+import {initialWallet} from '../domain/gold/WalletModel.js';
 import type { FastifyInstance } from "fastify";
 import {
   IdentityError,
@@ -5,6 +6,7 @@ import {
   type LoginPlatform,
 } from "../auth/IdentityProvider.js";
 import {
+  initialPlayerAssets,
   isDuplicateKey,
   isNumericPlayerId,
   type PlayersStore,
@@ -73,7 +75,7 @@ export function registerAuthRoutes(
       let isNew = false;
       if (!player) {
         try {
-          player = {_id: playerKey, kind: "player", playerId, ...identity, createdAt: mapping.createdAt, lastLoginAt: time};
+          player = {_id: playerKey, kind: "player", playerId, ...identity, createdAt: mapping.createdAt, lastLoginAt: time,assets:initialPlayerAssets(),wallet:initialWallet()};
           await options.players.create(player);
           isNew = true;
         } catch (error) {

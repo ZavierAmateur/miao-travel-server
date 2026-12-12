@@ -9,12 +9,12 @@ afterEach(async () => { vi.restoreAllMocks(); await Promise.all(apps.splice(0).m
 async function fixture(assets: PlayerAssets = initial) {
     const players = new MemoryPlayers();
     for (const [platform, id, row] of [['wechat', '10000002', 'p_10000002'], ['douyin', '10000003', 'p_10000003']] as const)
-        await players.create({ kind: "player", _id: row, playerId: id, platform, appId: platform, openId: 'private-' + platform, createdAt: 1, lastLoginAt: 1, assets: { ...assets } });
+        await players.create({ wallet:{version:2,revision:0,clientSeq:0,lastClientReceipt:null},kind: "player", _id: row, playerId: id, platform, appId: platform, openId: 'private-' + platform, createdAt: 1, lastLoginAt: 1, assets: { ...assets } });
     const app = await buildLoginApp({ jwtSecret: 'energy-test-only-abcdefghijklmnopqrstuvwxyz0123456789', players, providers: {}, now: () => now });
     apps.push(app);
     const token = (id = '10000002', platform = 'wechat') => app.jwt.sign({ playerId: id, platform });
-    const get = () => app.inject({ method: 'GET', url: '/v1/assets', headers: { authorization: 'Bearer ' + token() } });
-    const start = (opId: string = randomUUID(), value = token(), levelId = '6') => app.inject({ method: 'POST', url: '/v1/runs/start', headers: { authorization: 'Bearer ' + value }, payload: { opId, levelId } });
+    const get = () => app.inject({ method: 'GET', url: '/v1/assets', headers: {"x-miao-wallet-version":"2", authorization: 'Bearer ' + token() } });
+    const start = (opId: string = randomUUID(), value = token(), levelId = '6') => app.inject({ method: 'POST', url: '/v1/runs/start', headers: {"x-miao-wallet-version":"2", authorization: 'Bearer ' + value }, payload: { opId, levelId } });
     return { players, app, token, get, start };
 }
 describe('card three protected recovery and energy debit', () => {
@@ -39,7 +39,7 @@ describe('card three protected recovery and energy debit', () => {
         energy: number;
     }>().energy).toBe(9); });
     it('rejects caller identity, malformed IDs and missing or expired JWT before mutations', async () => { const f = await fixture(); expect((await f.app.inject({ method: 'POST', url: '/v1/runs/start', payload: { opId: randomUUID(), levelId: '1' } })).statusCode).toBe(401); for (const payload of [{ opId: 'bad', levelId: '1' }, { opId: randomUUID(), levelId: '' }, { opId: randomUUID(), levelId: '1', playerId: '10000003' }]) {
-        expect((await f.app.inject({ method: 'POST', url: '/v1/runs/start', headers: { authorization: 'Bearer ' + f.token() }, payload })).statusCode).toBe(400);
+        expect((await f.app.inject({ method: 'POST', url: '/v1/runs/start', headers: {"x-miao-wallet-version":"2", authorization: 'Bearer ' + f.token() }, payload })).statusCode).toBe(400);
     } expect((await f.start(randomUUID(), f.app.jwt.sign({ playerId: '10000002', platform: 'wechat', exp: 1 }))).statusCode).toBe(401); });
     it('missing player, database failure and exhausted write contention are not insufficient energy', async () => { const f = await fixture(); expect((await f.start(randomUUID(), f.token('10000009'))).statusCode).toBe(500); vi.spyOn(f.players, 'updateEnergyIfUnchanged').mockResolvedValue(false); expect((await f.start()).statusCode).toBe(500); vi.spyOn(f.players, 'getById').mockRejectedValue(Error('database unavailable')); expect((await f.get()).statusCode).toBe(500); });
     it('normalizes UUID case so a textual case change cannot debit the same operation twice',async()=>{const f=await fixture(),op=randomUUID();await f.start(op.toUpperCase());expect((await f.start(op.toLowerCase())).json<{energy:number}>().energy).toBe(9);});

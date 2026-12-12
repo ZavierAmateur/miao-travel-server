@@ -1,6 +1,7 @@
+import {allowInitialAssets,requireWallet} from '../gold/WalletModel.js';
 import type {LoginPlatform} from '../../auth/IdentityProvider.js';
 import type {PlayerAdEnergy,PlayerAssets,PlayerDoc,PlayersStore} from '../../db/players.js';
-import {EnergyError,recover,validAssets} from './EnergyService.js';
+import {EnergyError,energyFields,recover,validAssets} from './EnergyService.js';
 /** Fixed reward configuration; independent of daily statistics. */
 export const AD_ENERGY_REWARD = 3;
 export const AD_ENERGY_WINDOW = 32;
@@ -20,18 +21,19 @@ export class AdEnergyService {
         if (!row || row.platform !== platform) throw new EnergyError('PLAYER_NOT_FOUND');
         if (row._id !== id || row.kind !== 'player') throw new EnergyError('INTERNAL');
         if (row.assets === undefined) {
+            allowInitialAssets(row);
             await this.players.initializeAssetsIfMissing(id);
             row = await this.players.getById(id);
         }
         if (!row || row._id !== id || row.platform !== platform || !validAssets(row.assets)
             || (row.rewards !== undefined && (!row.rewards || typeof row.rewards !== 'object' || Array.isArray(row.rewards)))
             || (row.rewards?.adEnergy !== undefined && !validAdEnergy(row.rewards.adEnergy))) throw new EnergyError('INTERNAL');
-        return row as PlayerDoc & {assets: PlayerAssets};
+        requireWallet(row);
+        return row;
     }
     async claim(id: string, platform: LoginPlatform, claimId: string) {
         const now = this.now(), date = new Date(now + 8 * 3600000).toISOString().slice(0,10);
-        const reply = (assets: PlayerAssets, state?: PlayerAdEnergy) => ({energy: assets.energy, energyMax: assets.energyMax,
-            energyRecoverAt: assets.energyRecoverAt, adEnergyCount: state?.date === date ? state.count : 0, adEnergyLimit: -1});
+        const reply = (assets: PlayerAssets, state?: PlayerAdEnergy) => ({...energyFields(assets), adEnergyCount: state?.date === date ? state.count : 0, adEnergyLimit: -1});
         for (let attempt = 0; attempt < 3; attempt++) {
             const row = await this.player(id, platform), before = row.rewards?.adEnergy as PlayerAdEnergy | undefined;
             const assets = recover(row.assets, now);
