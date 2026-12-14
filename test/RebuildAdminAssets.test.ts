@@ -245,7 +245,7 @@ describe('统一编辑用户数据（关卡只前进）', () => {
     const r = await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:input});
     expect(r.statusCode).toBe(200);
     expect(r.json<{data:{player:unknown}}>().data.player).toMatchObject({assets:{coins:500,energy:6,energyRecoverAt:now+300000,adminRevision:1,walletRevision:1,tools:{undo:8,refresh:9,hint:10,noAd:11}},progress:{highestClearedLevel:24,currentLevel:25}});
-    expect((await f.game('/v1/assets')).json()).toMatchObject({coins:500,energy:6,tools:{undo:8,refresh:9,hint:10,noAd:11}});
+    expect((await f.game('/v1/assets')).json()).toMatchObject({highestClearedLevel:24,coins:500,energy:6,tools:{undo:8,refresh:9,hint:10,noAd:11}});
     expect((await f.game('/v1/saves/sync',{highestClearedLevel:18})).json()).toMatchObject({highestClearedLevel:24});
     expect((await f.game('/v1/leaderboard/level')).json<{self:unknown}>().self).toMatchObject({level:25});
     expect(f.audits.logs.filter(log=>log.action==='player.data.edit')).toHaveLength(1);
@@ -349,4 +349,19 @@ describe('用户数据编辑资产边界',()=>{
     const r=await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({energy:9,undo:5,refresh:6,hint:7,noAd:8},{energy:8,undo:0,refresh:0,hint:0,noAd:0})});
     expect(r.statusCode).toBe(200);expect((await f.players.getById(id))?.assets).toMatchObject({coins:300,energy:9,energyRecoverAt:now+300000,tools:{undo:5,refresh:6,hint:7,noAd:8}});
   });
+});
+
+it('includes only valid progress in the existing asset read, without fetching the player twice',async()=>{
+  const f=await fixture({save:{highestClearedLevel:18,saveUpdatedAt:2,privateData:'hidden'}});
+  await f.game('/v1/assets');
+  const reads=vi.spyOn(f.players,'getById');
+  const data=(await f.game('/v1/assets')).json<unknown>();
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(data).toMatchObject({coins:300,highestClearedLevel:18});
+  expect(data).not.toHaveProperty('save');
+  expect(data).not.toHaveProperty('privateData');
+  const broken=await fixture({save:{highestClearedLevel:1.5,saveUpdatedAt:2}});
+  const assets=(await broken.game('/v1/assets')).json<{coins:number}>();
+  expect(assets.coins).toBe(300);
+  expect(assets).not.toHaveProperty('highestClearedLevel');
 });

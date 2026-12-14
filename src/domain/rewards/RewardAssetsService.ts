@@ -2,6 +2,7 @@ import type {LoginPlatform} from '../../auth/IdentityProvider.js';
 import type {PlayerAssets, PlayerDoc, PlayersStore, PlayerTools} from '../../db/players.js';
 import {EnergyError, adminAssetFields, energyFields, recover, validAssets} from '../energy/EnergyService.js';
 import {allowInitialAssets,requireWallet,walletSnapshot,shanghaiDate} from '../gold/WalletModel.js';
+import {validSave} from '../progress/ProgressService.js';
 import {WalletService} from '../gold/WalletService.js';
 
 export const TOOL_KEYS = ['undo','refresh','hint','noAd'] as const;
@@ -56,7 +57,8 @@ export class RewardAssetsService {
  async read(id:string,platform:LoginPlatform) {
   const now=this.now();
   const snapshot=(row:RewardPlayer,a:PlayerAssets)=>({...walletSnapshot(row,now),...energyFields(a),
-   ...this.tools(row),sevenSign:this.state(row,now)});
+   ...this.tools(row),sevenSign:this.state(row,now),
+   ...(validSave(row.save)?{highestClearedLevel:row.save.highestClearedLevel}:{})});
   for(let attempt=0;attempt<3;attempt++) {
    // Validate ownership and document kind before initialization or recovery can write.
    const row=await this.player(id,platform),a=recover(row.assets,now);

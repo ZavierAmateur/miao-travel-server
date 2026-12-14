@@ -2,7 +2,7 @@ import type {LoginPlatform} from '../../auth/IdentityProvider.js';
 import type {PlayerProgress, PlayersStore} from '../../db/players.js';
 
 export class ProgressError extends Error {}
-function validSave(value: unknown): value is PlayerProgress {
+export function validSave(value: unknown): value is PlayerProgress {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const save = value as PlayerProgress;
   return Number.isSafeInteger(save.highestClearedLevel) && save.highestClearedLevel >= 0 && save.highestClearedLevel <= 99999
