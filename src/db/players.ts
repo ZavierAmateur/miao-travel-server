@@ -33,6 +33,7 @@ export interface PlayerDoc {
   save?: unknown;
   recentOps?: string[];
   adminAssetOps?: unknown;
+  adminDataOps?: unknown;
   rewards?: {adEnergy?: unknown; [key: string]: unknown};
 }
 /** Login lookup only. Gameplay state belongs exclusively to p_<playerId>. */

@@ -128,7 +128,7 @@ export class RebuildAdminAssets {
     return row;
   }
 
-  private prepare(row: PlayerDoc, assets: PlayerAssets, input: Adjustment, now: number) {
+  prepare(row: PlayerDoc, assets: PlayerAssets, input: Adjustment, now: number) {
     const before: Record<string, unknown> = {kind:row.kind, playerId:row.playerId, platform:row.platform};
     const patch: Record<string, unknown> = {};
     const addMissing = (key: string, value: unknown, fallback: unknown) => {

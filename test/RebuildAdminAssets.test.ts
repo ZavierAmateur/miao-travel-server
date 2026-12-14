@@ -232,3 +232,121 @@ it("同操作审计查询跨过另一并行提交时，两笔都返回已有的�
   expect((await f.players.getById(id))?.assets).toMatchObject({coins:307,adminRevision:1});
   expect(f.audits.logs.filter(e=>e.action==="assets.adjust")).toHaveLength(1);
 });
+
+const editUrl = '/admin/v1/players/' + playerId + '/data';
+const dataEdit = (changes: Record<string, number>, values: Record<string, number>, opId = 'edit-user-0001') => ({
+  opId, changes, expected: {adminRevision:0, walletRevision:0, values},
+});
+describe('统一编辑用户数据（关卡只前进）', () => {
+  it('一次更新金币、体力、全部道具和关卡，游戏和全服榜读取一致，旧通关上传不回退', async () => {
+    const f = await fixture();
+    const changes = {coins:500,energy:6,undo:8,refresh:9,hint:10,noAd:11,currentLevel:25};
+    const input = dataEdit(changes,{coins:300,energy:10,undo:2,refresh:3,hint:4,noAd:5,currentLevel:16});
+    const r = await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:input});
+    expect(r.statusCode).toBe(200);
+    expect(r.json<{data:{player:unknown}}>().data.player).toMatchObject({assets:{coins:500,energy:6,energyRecoverAt:now+300000,adminRevision:1,walletRevision:1,tools:{undo:8,refresh:9,hint:10,noAd:11}},progress:{highestClearedLevel:24,currentLevel:25}});
+    expect((await f.game('/v1/assets')).json()).toMatchObject({coins:500,energy:6,tools:{undo:8,refresh:9,hint:10,noAd:11}});
+    expect((await f.game('/v1/saves/sync',{highestClearedLevel:18})).json()).toMatchObject({highestClearedLevel:24});
+    expect((await f.game('/v1/leaderboard/level')).json<{self:unknown}>().self).toMatchObject({level:25});
+    expect(f.audits.logs.filter(log=>log.action==='player.data.edit')).toHaveLength(1);
+  });
+  it('拒绝后退且整次请求不部分保存，允许目标等于游戏刚刚达到的关卡', async () => {
+    const f = await fixture();
+    const original = await f.players.getById(id);
+    const r = await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({coins:600,currentLevel:9},{coins:300,currentLevel:16})});
+    expect(r.statusCode).toBe(409);expect(await f.players.getById(id)).toEqual(original);
+    const equal = await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({currentLevel:16},{currentLevel:10},'edit-equal-1')});
+    expect(equal.statusCode).toBe(200);expect((await f.players.getById(id))?.save).toEqual(original?.save);
+  });
+  it('管理员看到16关准备改20关，保存前游戏已到26关时拒绝，不能降低新进度', async () => {
+    const f = await fixture();await f.game('/v1/saves/sync',{highestClearedLevel:25});
+    const r=await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({coins:500,currentLevel:20},{coins:300,currentLevel:16})});
+    expect(r.statusCode).toBe(409);expect((await f.players.getById(id))?.assets).toEqual(initialAssets);
+    expect((await f.players.getById(id))?.save).toMatchObject({highestClearedLevel:25});
+  });
+  it('CAS中途被玩家通关抢先写入会重新判断，禁止旧目标覆盖新进度', async () => {
+    const f=await fixture();const write=f.players.updateRewardFieldsIfUnchanged.bind(f.players);let first=true;
+    vi.spyOn(f.players,'updateRewardFieldsIfUnchanged').mockImplementation(async(key,before,patch)=>{
+      if(first){first=false;await f.players.updateProgressIfUnchanged(id,{highestClearedLevel:15,saveUpdatedAt:2},{highestClearedLevel:30,saveUpdatedAt:now});}
+      return write(key,before,patch);
+    });
+    const r=await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({currentLevel:20},{currentLevel:16})});
+    expect(r.statusCode).toBe(409);expect((await f.players.getById(id))?.save).toMatchObject({highestClearedLevel:30});
+  });
+  it('重复保存、网络重试仅写一次；同编号换内容被拒绝', async () => {
+    const f=await fixture();const input=dataEdit({coins:400,currentLevel:20},{coins:300,currentLevel:16});
+    const send=(payload:object)=>f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload});
+    expect((await send(input)).statusCode).toBe(200);const saved=await f.players.getById(id);
+    expect((await send(input)).json<{data:{alreadyApplied:boolean}}>().data.alreadyApplied).toBe(true);expect(await f.players.getById(id)).toEqual(saved);
+    expect((await send({...input,changes:{coins:600,currentLevel:20}})).statusCode).toBe(409);
+  });
+  it('只改关卡不读写金币、体力、道具及奖励，不要求已初始化资产', async () => {
+    const f=await fixture({assets:undefined,wallet:undefined});
+    const r=await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({currentLevel:150},{currentLevel:16})});
+    expect(r.statusCode).toBe(200);const row=await f.players.getById(id);
+    expect(row?.save).toMatchObject({highestClearedLevel:149});expect(row).not.toHaveProperty('assets');expect(row?.rewards).toEqual({sevenSign:initialSign});
+  });
+  it('只改道具不会覆盖期间赚到的金币，选中修改的道具变化则409', async () => {
+    const f=await fixture();await f.game('/v1/assets/coins/apply',{seq:1,opId:'coin-1-gain',kind:'reward',source:'gameplay',delta:30});
+    const send=(payload:object)=>f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload});
+    expect((await send(dataEdit({hint:7},{hint:4}))).statusCode).toBe(200);
+    expect((await f.players.getById(id))?.assets).toMatchObject({coins:330,tools:{hint:7}});
+    expect((await send({...dataEdit({hint:8},{hint:4},'edit-stale-1'),expected:{adminRevision:1,walletRevision:1,values:{hint:4}}})).statusCode).toBe(409);
+  });
+  it('校验关卡边界、非整数、空变更、额外字段及每个字段原值，不写入非法数据', async () => {
+    const f=await fixture();const original=await f.players.getById(id);
+    for(const bad of [dataEdit({currentLevel:0},{currentLevel:16}),dataEdit({currentLevel:151},{currentLevel:16}),dataEdit({currentLevel:20.5},{currentLevel:16}),dataEdit({coins:-1},{coins:300}),dataEdit({energy:11},{energy:10}),dataEdit({hint:10000},{hint:4}),dataEdit({},{}),dataEdit({coins:500},{}),{...dataEdit({coins:500},{coins:300}),other:true},dataEdit({level:25},{level:16})]){
+      expect((await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:bad})).statusCode).toBe(400);
+    }
+    expect(await f.players.getById(id)).toEqual(original);
+  });
+  it('保留鉴权、来源校验和平台隔离，匿名及只读账号不能修改', async () => {
+    const f=await fixture();const payload=dataEdit({currentLevel:20},{currentLevel:16});
+    expect((await f.app.inject({method:'POST',url:editUrl,headers:{origin},payload})).statusCode).toBe(401);
+    expect((await f.app.inject({method:'POST',url:editUrl,headers:{origin:'https://untrusted.example',cookie:f.cookie},payload})).statusCode).toBe(403);
+    expect((await f.app.inject({method:'POST',url:editUrl+'?platform=douyin',headers:{origin,cookie:f.cookie},payload})).statusCode).toBe(404);
+    const admin=await f.users.findByAccount('test.admin');await f.users.save({...admin!,role:'operator'});
+    expect((await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload})).statusCode).toBe(403);
+  });
+  it('审计失败后的同编号重试补审计，不再次改资产或关卡', async () => {
+    const audits=new InMemoryAdminAuditRepository(),f=await fixture({},audits);const append=audits.append.bind(audits);let fail=true;
+    vi.spyOn(audits,'append').mockImplementation(log=>{if(log.action==='player.data.edit' && fail){fail=false;return Promise.reject(Error('audit unavailable'));}return append(log);});
+    const payload=dataEdit({coins:400,currentLevel:25},{coins:300,currentLevel:16});
+    const send=()=>f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload});
+    expect((await send()).statusCode).toBe(500);const saved=await f.players.getById(id);
+    expect((await send()).json<{data:{alreadyApplied:boolean}}>().data.alreadyApplied).toBe(true);expect(await f.players.getById(id)).toEqual(saved);
+    expect(audits.logs.filter(log=>log.action==='player.data.edit')).toHaveLength(1);
+  });
+});
+
+
+describe('编辑用户数据并发重试',()=>{
+  it('相同操作在读玩家和查询审计之间被另一请求提交，仍返回已成功而不是冲突',async()=>{
+    const f=await fixture(),has=f.audits.has.bind(f.audits);
+    let release!:(value:boolean)=>void,arrived!:()=>void;
+    const waiting=new Promise<void>(resolve=>{arrived=resolve;});
+    vi.spyOn(f.audits,'has').mockImplementationOnce(()=>{arrived();return new Promise<boolean>(resolve=>{release=resolve;});}).mockImplementation(has);
+    const payload=dataEdit({coins:400},{coins:300});
+    const send=()=>f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload});
+    const first=send();void first.then(()=>{});await waiting;
+    const second=await send();expect(second.statusCode).toBe(200);
+    release(true);const replay=await first;
+    expect(replay.statusCode).toBe(200);expect(replay.json<{data:{alreadyApplied:boolean}}>().data.alreadyApplied).toBe(true);
+    expect((await f.players.getById(id))?.assets).toMatchObject({coins:400,adminRevision:1});
+    expect((await f.players.getById(id))?.wallet).toMatchObject({revision:1});
+  });
+});
+
+
+describe('用户数据编辑资产边界',()=>{
+  it('修改金币前钱包已消费则整单拒绝，不覆盖消费也不提交关卡',async()=>{
+    const f=await fixture();await f.game('/v1/assets/coins/apply',{seq:1,opId:'coin-1-spend',kind:'spend',source:'spend',delta:-20});
+    const r=await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({coins:500,currentLevel:25},{coins:300,currentLevel:16})});
+    expect(r.statusCode).toBe(409);const row=await f.players.getById(id);expect(row?.assets).toMatchObject({coins:280});expect(row?.save).toMatchObject({highestClearedLevel:15});
+  });
+  it('同次设置缺失的全部道具和自然恢复后的体力，完整保留所有目标值',async()=>{
+    const f=await fixture({assets:{coins:300,energy:6,energyMax:10,energyRecoverAt:now-300000}});
+    const r=await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({energy:9,undo:5,refresh:6,hint:7,noAd:8},{energy:8,undo:0,refresh:0,hint:0,noAd:0})});
+    expect(r.statusCode).toBe(200);expect((await f.players.getById(id))?.assets).toMatchObject({coins:300,energy:9,energyRecoverAt:now+300000,tools:{undo:5,refresh:6,hint:7,noAd:8}});
+  });
+});

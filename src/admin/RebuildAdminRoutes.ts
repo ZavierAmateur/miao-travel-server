@@ -11,6 +11,9 @@ import type { AdminAuditRepository } from "../domain/admin/AdminRepositories.js"
 import type { PlayersStore } from "../db/players.js";
 import { parseAssetAdjustment, RebuildAdminAssets, RebuildAssetAdjustmentError } from "./RebuildAdminAssets.js";
 
+import {parsePlayerDataEdit, RebuildAdminPlayerData} from "./RebuildAdminPlayerData.js";
+import {attemptProjection, RebuildLeaderboardService} from "../domain/leaderboard/RebuildLeaderboardService.js";
+
 export interface RebuildAdminOptions {
   auth: AdminAuthService;
   audits: AdminAuditRepository;
@@ -21,6 +24,8 @@ export interface RebuildAdminOptions {
 }
 export async function registerRebuildAdmin(app: FastifyInstance, options: RebuildAdminOptions, profiles: ProfilesStore, leaderboard: LevelLeaderboardRepository, players: PlayersStore, now: () => number): Promise<void> {
   const assets = new RebuildAdminAssets(players, options.audits, now);
+  const playerData=new RebuildAdminPlayerData(players,options.audits,now);
+  const ranking=new RebuildLeaderboardService(players,profiles,leaderboard);
   await app.register(function adminRoutes(admin, _pluginOptions, done) {
     const cookieName = `miao_admin_${options.environment}_session`;
     const attempts = new Map<string,{count:number;until:number}>();
@@ -100,6 +105,17 @@ export async function registerRebuildAdmin(app: FastifyInstance, options: Rebuil
         adminUserId:session.identity.id,requestId:request.id,ip:request.ip,
       });
       return success(request,{player:await presentAdminPlayer(result.row,profiles,now()),operation:result.operation,alreadyApplied:result.alreadyApplied});
+    });
+    admin.post<{Params:{playerId:string};Querystring:{platform?:LoginPlatform}}>("/players/:playerId/data",{
+      schema:{params:{type:"object",required:["playerId"],properties:{playerId:idSchema}},
+        querystring:{type:"object",additionalProperties:false,properties:{platform:platformSchema}}},
+    },async request=>{
+      const session=await requirePermission(request,AdminPermission.AssetsAdjust);
+      const result=await playerData.edit(request.params.playerId,request.query.platform,parsePlayerDataEdit(request.body),{
+        adminUserId:session.identity.id,requestId:request.id,ip:request.ip,
+      });
+      await attemptProjection(()=>ranking.sync(result.row.playerId,result.row.platform),()=>request.log.warn("leaderboard projection failed"));
+      return success(request,{player:await presentAdminPlayer(result.row,profiles,now()),alreadyApplied:result.alreadyApplied});
     });
     admin.get<{Querystring:{platform:LoginPlatform;page?:number;playerId?:string;nickName?:string}}>("/leaderboards/level",{schema:{querystring:{type:"object",additionalProperties:false,required:["platform"],properties:{platform:platformSchema,page:{type:"integer",minimum:1,maximum:10000},playerId:idSchema,nickName:{type:"string",maxLength:50}}}}},async request=>{
       await requirePermission(request,AdminPermission.PlayerRead);const q=request.query,page=q.page ?? 1;
