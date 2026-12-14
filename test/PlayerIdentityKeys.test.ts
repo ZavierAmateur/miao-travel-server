@@ -32,7 +32,7 @@ it("assets and starts read only p_ derived from JWT playerId",async()=>{
  const token=f.app.jwt.sign({playerId:"10000002",platform:"wechat",_id:"p_10000003"});
  const headers={"x-miao-wallet-version":"2",authorization:"Bearer "+token};
  expect((await f.app.inject({url:"/v1/assets",headers})).statusCode).toBe(200);
- expect((await f.app.inject({url:"/v1/runs/start",method:"POST",headers,payload:{opId:randomUUID(),levelId:"1"}})).json()).toMatchObject({energy:9,cost:1});
+ expect((await f.app.inject({url:"/v1/runs/start",method:"POST",headers,payload:{opId:randomUUID(),levelId:"6"}})).json()).toMatchObject({energy:9,cost:1});
  expect(calls.length).toBeGreaterThan(0);expect(calls.every(id=>id==="p_10000002")).toBe(true);
 });
 it("concurrent first logins claim one mapping/player with independent platform IDs",async()=>{

@@ -44,4 +44,32 @@ describe('card three protected recovery and energy debit', () => {
     it('missing player, database failure and exhausted write contention are not insufficient energy', async () => { const f = await fixture(); expect((await f.start(randomUUID(), f.token('10000009'))).statusCode).toBe(500); vi.spyOn(f.players, 'updateEnergyIfUnchanged').mockResolvedValue(false); expect((await f.start()).statusCode).toBe(500); vi.spyOn(f.players, 'getById').mockRejectedValue(Error('database unavailable')); expect((await f.get()).statusCode).toBe(500); });
     it('normalizes UUID case so a textual case change cannot debit the same operation twice',async()=>{const f=await fixture(),op=randomUUID();await f.start(op.toUpperCase());expect((await f.start(op.toLowerCase())).json<{energy:number}>().energy).toBe(9);});
 
+    it('keeps tutorial starts free across retries and zero energy on both platforms', async () => {
+        const f = await fixture({ ...initial, energy: 0, energyRecoverAt: now + step });
+        const write = vi.spyOn(f.players, 'updateEnergyIfUnchanged');
+        for (const [id, platform] of [['10000002', 'wechat'], ['10000003', 'douyin']]) {
+            const before = await f.players.getById('p_' + id);
+            for (const level of ['1', '2', '3', '4', '5', '5']) {
+                const r = await f.start(randomUUID(), f.token(id, platform), level);
+                expect(r.statusCode).toBe(200);
+                expect(r.json()).toEqual({ cost: 0, energy: 0, energyMax: 10, energyRecoverAt: now + step });
+            }
+            expect(await f.players.getById('p_' + id)).toEqual(before);
+        }
+        expect(write).not.toHaveBeenCalled();
+    });
+    it('leaves full energy intact through five and charges only once for level six', async () => {
+        const f = await fixture();
+        const op = randomUUID();
+        expect((await f.start(randomUUID(), f.token(), '5')).json()).toMatchObject({cost:0, energy:10, energyRecoverAt:0});
+        for (let i = 0; i < 2; i++) {
+            expect((await f.start(op, f.token(), '6')).json()).toMatchObject({cost:1, energy:9, energyRecoverAt:now+step});
+        }
+        expect((await f.players.getById('p_10000002'))?.recentOps).toEqual([op]);
+    });
+    it('preserves natural recovery and does not waive a paid level with a tutorial suffix', async () => {
+        const f = await fixture({...initial, energy:2, energyRecoverAt:now - 1000});
+        expect((await f.start(randomUUID(),f.token(),'1')).json()).toMatchObject({cost:0,energy:3,energyRecoverAt:now+step-1000});
+        expect((await f.start(randomUUID(),f.token(),'15')).json()).toMatchObject({cost:1,energy:2,energyRecoverAt:now+step-1000});
+    });
 });
