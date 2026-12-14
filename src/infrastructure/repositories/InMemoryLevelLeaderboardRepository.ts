@@ -1,3 +1,4 @@
+import {scoreAlreadyApplied} from '../../domain/leaderboard/LevelLeaderboard.js';
 import type { LevelLeaderboardEntry, LevelLeaderboardListQuery, RankedLevelLeaderboardEntry, UpsertLevelScoreCommand } from "../../domain/leaderboard/LevelLeaderboard.js";
 import type { LevelLeaderboardRepository } from "../../domain/leaderboard/LevelLeaderboardRepository.js";
 
@@ -11,12 +12,13 @@ export class InMemoryLevelLeaderboardRepository implements LevelLeaderboardRepos
 
   upsertScore(command: UpsertLevelScoreCommand): Promise<LevelLeaderboardEntry> {
     const current = this.entries.get(command.playerId);
-    if (this.mode.rebuild && current && current.level>=command.level) return Promise.resolve(current);
+    if (this.mode.rebuild && current && scoreAlreadyApplied(current,command)) return Promise.resolve(current);
     if (!this.mode.rebuild && current && current.scoreUpdatedAt > command.updatedAt) return Promise.resolve(current);
     const entry: LevelLeaderboardEntry = {
       playerId: command.playerId,
       platform: command.platform,
       level: command.level,
+      ...(command.progressRevision?{progressRevision:command.progressRevision}:{}),
       nickName: this.mode.rebuild && current ? current.nickName : command.nickName,
       avatarUrl: this.mode.rebuild && current ? current.avatarUrl : command.avatarUrl,
       reachedAt: current?.level === command.level ? current.reachedAt : command.updatedAt,

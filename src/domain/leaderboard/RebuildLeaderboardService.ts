@@ -2,6 +2,7 @@ import type {LoginPlatform} from '../../auth/IdentityProvider.js';
 import type {PlayersStore,PlayerDoc,PlayerProgress} from '../../db/players.js';
 import type {ProfilesStore,ProfileDoc} from '../../db/profiles.js';
 import type {LevelLeaderboardRepository} from './LevelLeaderboardRepository.js';
+import {scoreAlreadyApplied} from './LevelLeaderboard.js';
 export class RebuildPlayerNotFound extends Error {}
 export const REBUILD_MAX_LEVEL=150;
 /** Bounds response latency, not database execution: late writes remain safe through CAS. */
@@ -24,9 +25,10 @@ export class RebuildLeaderboardService {
   const level=Math.min((save?.highestClearedLevel??0)+1,REBUILD_MAX_LEVEL);
   const existing=await this.leaderboard.findByPlayerId(playerId);
   if(existing&&existing.platform!==platform)throw new Error('LEADERBOARD_PLATFORM_INVALID');
-  if(existing&&existing.level>=level)return;
+  const revision=save?.progressRevision ? {progressRevision:save.progressRevision} : {};
+  if(existing&&scoreAlreadyApplied(existing,{level,...revision}))return;
   const profile=await this.profiles.get(playerId);
-  await this.leaderboard.upsertScore({playerId,platform,level,nickName:profile?.nickName??'',avatarUrl:profile?.avatarUrl??'',updatedAt:save?.saveUpdatedAt??p.createdAt});
+  await this.leaderboard.upsertScore({playerId,platform,level,...revision,nickName:profile?.nickName??'',avatarUrl:profile?.avatarUrl??'',updatedAt:save?.saveUpdatedAt??p.createdAt});
  }
  updateProfileOnce(playerId:string,profile:ProfileDoc):Promise<void>{return this.leaderboard.updateProfile(playerId,profile);}
  async page(playerId:string,platform:LoginPlatform,offset:number,limit:number){

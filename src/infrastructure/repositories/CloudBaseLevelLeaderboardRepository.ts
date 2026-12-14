@@ -1,3 +1,4 @@
+import {scoreAlreadyApplied} from '../../domain/leaderboard/LevelLeaderboard.js';
 import type { LevelLeaderboardEntry, LevelLeaderboardListQuery, RankedLevelLeaderboardEntry, UpsertLevelScoreCommand } from "../../domain/leaderboard/LevelLeaderboard.js";
 import type { LevelLeaderboardRepository } from "../../domain/leaderboard/LevelLeaderboardRepository.js";
 import type { CloudBaseCollectionReference, CloudBaseDatabase } from "../persistence/CloudBaseDatabase.js";
@@ -47,7 +48,7 @@ export class CloudBaseLevelLeaderboardRepository implements LevelLeaderboardRepo
     for (let attempt=0; attempt<3; attempt++) {
       const current=await this.findByPlayerId(command.playerId);
       if (current && current.platform!==command.platform) throw new Error("LEADERBOARD_PLATFORM_INVALID");
-      if (current && current.level>=command.level) return current;
+      if (current && scoreAlreadyApplied(current,command)) return current;
       const entry:LevelLeaderboardEntry={...command,reachedAt:command.updatedAt,scoreUpdatedAt:command.updatedAt,updatedAt:Math.max(current?.updatedAt??0,command.updatedAt),
         nickName:current?.nickName??command.nickName,avatarUrl:current?.avatarUrl??command.avatarUrl};
       if (!current) {
@@ -56,11 +57,11 @@ export class CloudBaseLevelLeaderboardRepository implements LevelLeaderboardRepo
       }
       const {level,reachedAt,scoreUpdatedAt,updatedAt,sortKey}=toDocument(entry);
       const result=await this.collection.where({_id:command.playerId,level:current.level,scoreUpdatedAt:current.scoreUpdatedAt,updatedAt:current.updatedAt})
-        .update({level,reachedAt,scoreUpdatedAt,updatedAt,sortKey});
+        .update({level,reachedAt,scoreUpdatedAt,updatedAt,sortKey,...(entry.progressRevision?{progressRevision:entry.progressRevision}:{})});
       if(result.updated===1)return entry;
     }
     const saved=await this.findByPlayerId(command.playerId);
-    if(saved&&saved.platform===command.platform&&saved.level>=command.level)return saved;
+    if(saved&&saved.platform===command.platform&&scoreAlreadyApplied(saved,command))return saved;
     throw new Error("LEADERBOARD_CONFLICT");
   }
 
@@ -150,6 +151,7 @@ function toEntry(value: unknown): LevelLeaderboardEntry | undefined {
     playerId: record.playerId,
     platform: record.platform,
     level: record.level as number,
+    ...(typeof record.progressRevision==="number"?{progressRevision:record.progressRevision}:{}),
     nickName: record.nickName,
     avatarUrl: record.avatarUrl,
     reachedAt: record.reachedAt as number,

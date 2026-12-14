@@ -58,7 +58,7 @@ export class RewardAssetsService {
   const now=this.now();
   const snapshot=(row:RewardPlayer,a:PlayerAssets)=>({...walletSnapshot(row,now),...energyFields(a),
    ...this.tools(row),sevenSign:this.state(row,now),
-   ...(validSave(row.save)?{highestClearedLevel:row.save.highestClearedLevel}:{})});
+   ...(validSave(row.save)?{highestClearedLevel:row.save.highestClearedLevel,...(row.save.progressRevision?{progressRevision:row.save.progressRevision}:{})}:{})});
   for(let attempt=0;attempt<3;attempt++) {
    // Validate ownership and document kind before initialization or recovery can write.
    const row=await this.player(id,platform),a=recover(row.assets,now);

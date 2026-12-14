@@ -237,7 +237,7 @@ const editUrl = '/admin/v1/players/' + playerId + '/data';
 const dataEdit = (changes: Record<string, number>, values: Record<string, number>, opId = 'edit-user-0001') => ({
   opId, changes, expected: {adminRevision:0, walletRevision:0, values},
 });
-describe('统一编辑用户数据（关卡只前进）', () => {
+describe('统一编辑用户数据（关卡调整与重置）', () => {
   it('一次更新金币、体力、全部道具和关卡，游戏和全服榜读取一致，旧通关上传不回退', async () => {
     const f = await fixture();
     const changes = {coins:500,energy:6,undo:8,refresh:9,hint:10,noAd:11,currentLevel:25};
@@ -250,11 +250,25 @@ describe('统一编辑用户数据（关卡只前进）', () => {
     expect((await f.game('/v1/leaderboard/level')).json<{self:unknown}>().self).toMatchObject({level:25});
     expect(f.audits.logs.filter(log=>log.action==='player.data.edit')).toHaveLength(1);
   });
-  it('拒绝后退且整次请求不部分保存，允许目标等于游戏刚刚达到的关卡', async () => {
-    const f = await fixture();
-    const original = await f.players.getById(id);
-    const r = await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({coins:600,currentLevel:9},{coins:300,currentLevel:16})});
-    expect(r.statusCode).toBe(409);expect(await f.players.getById(id)).toEqual(original);
+  it('后台回退重置存档版本，旧离线进度不能复活，榜单降级且资产保留', async () => {
+    const f=await fixture();
+    const send=(level:number,old:number,op:string)=>f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({currentLevel:level},{currentLevel:old},op)});
+    await f.game('/v1/saves/sync',{highestClearedLevel:15});
+    expect((await send(9,16,'rollback-1')).statusCode).toBe(200);
+    expect((await send(9,16,'rollback-1')).statusCode).toBe(200);
+    expect((await f.game('/v1/assets')).json()).toMatchObject({highestClearedLevel:8,progressRevision:1});
+    expect((await f.game('/v1/saves/sync',{highestClearedLevel:40})).json()).toMatchObject({highestClearedLevel:8,progressRevision:1});
+    expect((await f.game('/v1/leaderboard/level')).json()).toMatchObject({self:{level:9}});
+    expect((await f.game('/v1/saves/sync',{highestClearedLevel:9,progressRevision:1})).json()).toMatchObject({highestClearedLevel:9,progressRevision:1});
+    expect((await send(1,10,'rollback-2')).statusCode).toBe(200);
+    expect((await send(1,1,'rollback-3')).statusCode).toBe(200);
+    const row=await f.players.getById(id);
+    expect(row?.save).toMatchObject({highestClearedLevel:0,progressRevision:3});
+    expect(row?.assets).toEqual(initialAssets);
+    expect((await f.game('/v1/leaderboard/level')).json()).toMatchObject({self:{level:1}});
+  });
+  it('保存目标已被玩家达到时不重复清理棋盘',async()=>{
+    const f=await fixture();const original=await f.players.getById(id);
     const equal = await f.app.inject({method:'POST',url:editUrl,headers:{origin,cookie:f.cookie},payload:dataEdit({currentLevel:16},{currentLevel:10},'edit-equal-1')});
     expect(equal.statusCode).toBe(200);expect((await f.players.getById(id))?.save).toEqual(original?.save);
   });

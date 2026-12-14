@@ -68,9 +68,25 @@ describe('highest cleared campaign progress',()=>{
   const store=new CloudBasePlayers(collection,missing),next={highestClearedLevel:12,saveUpdatedAt:8};
   expect(await store.updateProgressIfUnchanged('p_10000002',undefined,next)).toBe(true);
   expect(await store.updateProgressIfUnchanged('p_10000002',{highestClearedLevel:8,saveUpdatedAt:5},next)).toBe(true);
+  expect(await store.updateProgressIfUnchanged('p_10000002',next,{highestClearedLevel:0,saveUpdatedAt:9,progressRevision:1})).toBe(true);
+  expect(writes.pop()).toEqual({filter:{_id:'p_10000002','save.highestClearedLevel':12,'save.saveUpdatedAt':8},patch:{'save.highestClearedLevel':0,'save.saveUpdatedAt':9,'save.progressRevision':1}});
   expect(writes).toEqual([
    {filter:{_id:'p_10000002',save:missing},patch:{save:next}},
    {filter:{_id:'p_10000002','save.highestClearedLevel':8,'save.saveUpdatedAt':5},patch:{'save.highestClearedLevel':12,'save.saveUpdatedAt':8}}
   ]);
  });
+});
+
+it('GM只重置本人，同版本重试和迟到的通关都不能覆盖新版',async()=>{
+ const f=await fixture();
+ await f.sync({highestClearedLevel:18});
+ const reset={resetTutorial:true,highestClearedLevel:0,progressRevision:0};
+ expect((await f.sync(reset,'invalid')).statusCode).toBe(401);
+ expect((await f.sync({...reset,progressRevision:-1})).statusCode).toBe(400);
+ expect((await f.sync({...reset,highestClearedLevel:10})).statusCode).toBe(400);
+ expect((await f.sync(reset)).json()).toMatchObject({highestClearedLevel:0,progressRevision:1});
+ expect((await f.sync({highestClearedLevel:1,progressRevision:1})).json()).toMatchObject({highestClearedLevel:1,progressRevision:1});
+ for(const data of [reset,{highestClearedLevel:20},{highestClearedLevel:20,progressRevision:0}]){
+  expect((await f.sync(data)).json()).toMatchObject({highestClearedLevel:1,progressRevision:1});
+ }
 });

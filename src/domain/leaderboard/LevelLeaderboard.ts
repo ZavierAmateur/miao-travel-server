@@ -6,6 +6,7 @@ export interface LevelLeaderboardEntry {
   readonly playerId: string;
   readonly platform: PlatformKind | LoginPlatform;
   readonly level: number;
+  readonly progressRevision?: number;
   readonly nickName: string;
   readonly avatarUrl: string;
   /** 首次达到当前 level 的服务端时间；降级或回滚后重新计算。 */
@@ -18,6 +19,7 @@ export interface UpsertLevelScoreCommand {
   readonly playerId: string;
   readonly platform: PlatformKind | LoginPlatform;
   readonly level: number;
+  readonly progressRevision?: number;
   readonly nickName: string;
   readonly avatarUrl: string;
   readonly updatedAt: number;
@@ -35,4 +37,10 @@ export interface RankedLevelLeaderboardEntry {
   readonly entry: LevelLeaderboardEntry;
   /** 未筛选全榜中的真实名次。 */
   readonly rank: number;
+}
+
+/** Older projections may finish after an intentional reset. */
+export function scoreAlreadyApplied(current:LevelLeaderboardEntry, incoming:Pick<LevelLeaderboardEntry,'level'|'progressRevision'>):boolean {
+  const a=current.progressRevision??0, b=incoming.progressRevision??0;
+  return a>b || (a===b && current.level>=incoming.level);
 }

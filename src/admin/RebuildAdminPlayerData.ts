@@ -1,3 +1,4 @@
+import {resetProgress,validSave} from '../domain/progress/ProgressService.js';
 import {createHash} from 'node:crypto';
 import type {LoginPlatform} from '../auth/IdentityProvider.js';
 import type {PlayerDoc, PlayerProgress, PlayersStore} from '../db/players.js';
@@ -39,7 +40,7 @@ export function parsePlayerDataEdit(raw:unknown):Edit {
     if(!Object.hasOwn(changes,field))continue;
     const next=changes[field], before=expected.values[field];
     if(!safeCount(next) || next>maximum(field) || !safeCount(before) || before>maximum(field)
-      || field==='currentLevel' && (next<1 || before<1) || next===before)return invalid();
+      || field==='currentLevel' && (next<1 || before<1) || (next===before && !(field==='currentLevel' && next===1)))return invalid();
     normalized[field]=next;original[field]=before;
   }
   return {opId,changes:normalized,expected:{adminRevision:expected.adminRevision,walletRevision:expected.walletRevision,values:original}};
@@ -103,11 +104,22 @@ export class RebuildAdminPlayerData {
       }
       if(input.changes.currentLevel!==undefined){
         const save=row.save as PlayerProgress|undefined;
-        if(save!==undefined && (!record(save) || !safeCount(save.highestClearedLevel) || save.highestClearedLevel>99999 || !safeCount(save.saveUpdatedAt)))throw Error('ADMIN_SAVE_INVALID');
+        if(save!==undefined && !validSave(save))throw Error('ADMIN_SAVE_INVALID');
         const current=Math.min((save?.highestClearedLevel??0)+1,150);
-        if(input.changes.currentLevel<current)throw error(409,'ADMIN_PROGRESS_BACKWARD_FORBIDDEN','关卡只能向前调整，不能低于用户当前关卡');
+        const target=input.changes.currentLevel;
+        if(input.expected.values.currentLevel!==current && (target!==current || target===1))throw stale();
         original.currentLevel=current;
-        if(input.changes.currentLevel>current){
+        if(target<current || target===1){
+          const reset=resetProgress(save,target-1,createdAt);
+          if(save===undefined){before.save=undefined;patch.save=reset;}
+          else{
+            before['save.highestClearedLevel']=save.highestClearedLevel;
+            before['save.saveUpdatedAt']=save.saveUpdatedAt;
+            patch['save.highestClearedLevel']=reset.highestClearedLevel;
+            patch['save.saveUpdatedAt']=reset.saveUpdatedAt;
+            patch['save.progressRevision']=reset.progressRevision;
+          }
+        }else if(target>current){
           const next={highestClearedLevel:input.changes.currentLevel-1,saveUpdatedAt:Math.max(createdAt,save?.saveUpdatedAt??0)};
           if(save===undefined){before.save=undefined;patch.save=next;}
           else{before['save.highestClearedLevel']=save.highestClearedLevel;before['save.saveUpdatedAt']=save.saveUpdatedAt;

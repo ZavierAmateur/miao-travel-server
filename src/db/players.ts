@@ -14,7 +14,7 @@ export interface PlayerAssets {
 export function initialPlayerAssets(): PlayerAssets {
   return {coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0};
 }
-export interface PlayerProgress { highestClearedLevel: number; saveUpdatedAt: number; }
+export interface PlayerProgress { progressRevision?: number; highestClearedLevel: number; saveUpdatedAt: number; }
 export interface PlayerAdEnergy {date: string; count: number; claimIds: string[];}
 export interface PlayerDoc {
   _id: string;
@@ -174,7 +174,7 @@ export class CloudBasePlayers implements PlayersStore {
     const filter = before === undefined ? {_id: id, save: this.missingFieldQuery}
       : {_id: id, "save.highestClearedLevel": before.highestClearedLevel, "save.saveUpdatedAt": before.saveUpdatedAt};
     const patch = before === undefined ? {save: next}
-      : {"save.highestClearedLevel": next.highestClearedLevel, "save.saveUpdatedAt": next.saveUpdatedAt};
+      : {"save.highestClearedLevel": next.highestClearedLevel, "save.saveUpdatedAt": next.saveUpdatedAt, ...(next.progressRevision ? {"save.progressRevision": next.progressRevision} : {})};
     const result = await this.collection.where(filter).update(patch);
     if (result.code || result.updated !== 0 && result.updated !== 1) throw new Error("SAVE_UPDATE_INVALID");
     return result.updated === 1;
@@ -256,7 +256,7 @@ export class MemoryPlayers implements PlayersStore {
     if (!row) return Promise.resolve(false);
     const current = row.save as PlayerProgress | undefined;
     if (before === undefined ? Object.hasOwn(row, "save")
-      : !current || current.highestClearedLevel !== before.highestClearedLevel || current.saveUpdatedAt !== before.saveUpdatedAt)
+      : !current || current.highestClearedLevel !== before.highestClearedLevel || current.saveUpdatedAt !== before.saveUpdatedAt || current.progressRevision !== before.progressRevision)
       return Promise.resolve(false);
     row.save = structuredClone(next);
     return Promise.resolve(true);
