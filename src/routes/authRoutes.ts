@@ -1,3 +1,4 @@
+import {validSave} from "../domain/progress/ProgressService.js";
 import {initialWallet} from '../domain/gold/WalletModel.js';
 import type { FastifyInstance } from "fastify";
 import {
@@ -98,7 +99,13 @@ export function registerAuthRoutes(
         exp: expires,
       });
       await options.onLogin?.(playerId,platform);
-      return { token, playerId, platform, expiresAt: expires * 1000, isNew, ...(platform === "wechat" ? {openId} : {}) };
+      // Project only the authenticated row already read above. Invalid saves must
+      // use the normal sync error path, never look like a new player's level 1.
+      const save = player!.save;
+      const progress = validSave(save)
+        ? {highestClearedLevel: save.highestClearedLevel, progressRevision: save.progressRevision ?? 0, saveUpdatedAt: save.saveUpdatedAt}
+        : !Object.hasOwn(player!, "save") ? {highestClearedLevel: 0, progressRevision: 0, saveUpdatedAt: 0} : undefined;
+      return { token, playerId, platform, expiresAt: expires * 1000, isNew, progress, ...(platform === "wechat" ? {openId} : {}) };
     } catch (error) {
       const code = error instanceof IdentityError ? error.code : "INTERNAL";
       // Do not log raw provider/HTTP errors: they can contain secret-bearing URLs.

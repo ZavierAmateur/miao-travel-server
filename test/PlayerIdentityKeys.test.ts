@@ -68,3 +68,22 @@ it("database reset cutover with a new signing key rejects the previous owner's t
  expect((await replacement.inject({url:"/v1/runs/start",method:"POST",headers,payload:{opId:randomUUID(),levelId:"1"}})).statusCode).toBe(401);
  expect((await replacement.inject({url:"/v1/assets",headers:{"x-miao-wallet-version":"2",authorization:"Bearer "+fresh.token}})).statusCode).toBe(200);
 });
+for(const platform of ["wechat","douyin"]) it("returns the current "+platform+" campaign snapshot without another player read",async()=>{
+ const f=await fixture();
+ const first=(await f.login(platform)).json<{playerId:string;token:string;progress:unknown}>();
+ expect(first.progress).toEqual({highestClearedLevel:0,progressRevision:0,saveUpdatedAt:0});
+ const key="p_"+first.playerId;
+ const save={highestClearedLevel:18,progressRevision:2,saveUpdatedAt:777};
+ expect(await f.players.updateProgressIfUnchanged(key,undefined,save)).toBe(true);
+ const reads=vi.spyOn(f.players,"getById");
+ const next=(await f.login(platform)).json<{playerId:string;token:string;progress:unknown}>();
+ expect(next.progress).toEqual(save);
+ expect(reads.mock.calls.filter(([id])=>id===key)).toHaveLength(2); // Login and existing leaderboard projection.
+ expect(f.app.jwt.verify(next.token)).not.toHaveProperty("progress");
+});
+it("does not return a zero snapshot for corrupt stored progress",async()=>{
+ const f=await fixture();
+ const first=(await f.login()).json<{playerId:string;token:string;progress:unknown}>();
+ await f.players.updateProgressIfUnchanged("p_"+first.playerId,undefined,{highestClearedLevel:-1,saveUpdatedAt:1});
+ expect((await f.login()).json()).not.toHaveProperty("progress");
+});

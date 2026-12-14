@@ -230,6 +230,7 @@ describe("identity-only HTTP login", () => {
       "openId",
       "platform",
       "playerId",
+      "progress",
       "token",
     ]);
     expect(f.app.jwt.verify(data.token)).toMatchObject({
