@@ -1,3 +1,4 @@
+import {RewardAssetsService} from "../domain/rewards/RewardAssetsService.js";
 import {validSave} from "../domain/progress/ProgressService.js";
 import {initialWallet} from '../domain/gold/WalletModel.js';
 import type { FastifyInstance } from "fastify";
@@ -26,6 +27,7 @@ export function registerAuthRoutes(
   options: AuthRouteOptions,
 ): void {
   const now = options.now ?? Date.now;
+  const rewards = new RewardAssetsService(options.players, now);
   app.post("/v1/auth/login", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const body = request.body as { platform?: unknown; code?: unknown } | null;
@@ -105,7 +107,10 @@ export function registerAuthRoutes(
       const progress = validSave(save)
         ? {highestClearedLevel: save.highestClearedLevel, progressRevision: save.progressRevision ?? 0, saveUpdatedAt: save.saveUpdatedAt}
         : !Object.hasOwn(player!, "save") ? {highestClearedLevel: 0, progressRevision: 0, saveUpdatedAt: 0} : undefined;
-      return { token, playerId, platform, expiresAt: expires * 1000, isNew, progress, ...(platform === "wechat" ? {openId} : {}) };
+      const assets = !isNew && request.headers["x-miao-wallet-version"] === "2"
+        ? rewards.loginSnapshot(player!, now()) : undefined;
+      return { token, playerId, platform, expiresAt: expires * 1000, isNew, progress,
+        ...(assets ? {assets} : {}), ...(platform === "wechat" ? {openId} : {}) };
     } catch (error) {
       const code = error instanceof IdentityError ? error.code : "INTERNAL";
       // Do not log raw provider/HTTP errors: they can contain secret-bearing URLs.

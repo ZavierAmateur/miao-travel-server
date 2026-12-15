@@ -26,6 +26,13 @@ export class RewardAssetsService {
    if(row._id!==id || row.kind!=='player')throw new RewardError('INTERNAL');
    if(row.assets===undefined){allowInitialAssets(row);await this.players.initializeAssetsIfMissing(id);row=await this.players.getById(id);}
    if(!row || row._id!==id || row.kind!=='player' || row.platform!==platform || !validAssets(row.assets))throw new RewardError('INTERNAL');
+   const {before,patch}=this.prepare(row);
+   if(!Object.keys(patch).length)return row as RewardPlayer;
+   await this.players.updateRewardFieldsIfUnchanged(id,before,patch);
+  }
+  throw new RewardError('INTERNAL');
+ }
+ private prepare(row:PlayerDoc) {
    requireWallet(row);
    const a=row.assets,rewards=row.rewards;
    if(rewards!==undefined && (!rewards || typeof rewards!=='object' || Array.isArray(rewards)))throw new RewardError('INTERNAL');
@@ -44,29 +51,40 @@ export class RewardAssetsService {
    const ops=rewards?.toolOps as {opIds?:unknown}|undefined;
    init('rewards.toolOps',ops,{opIds:[]});
    if(ops!==undefined && (!ops || !Array.isArray(ops.opIds)||ops.opIds.length>32||ops.opIds.some(v=>typeof v!=='string')))throw new RewardError('INTERNAL');
-   if(!Object.keys(patch).length)return row as RewardPlayer;
-   await this.players.updateRewardFieldsIfUnchanged(id,before,patch);
-  }
-  throw new RewardError('INTERNAL');
+   return {before,patch};
  }
  private state(row:RewardPlayer,now:number) {
   const s=row.rewards.sevenSign,date=shanghaiDate(now),todayState=s.lastDate===date?1:0;
   return {progress:!todayState && s.progress>=7?0:s.progress,todayState,firstSevenGot:s.firstSevenGot,date};
  }
  private tools(row:RewardPlayer){return {tools:row.assets.tools,toolOps:row.rewards.toolOps.opIds};}
- async read(id:string,platform:LoginPlatform) {
-  const now=this.now();
-  const snapshot=(row:RewardPlayer,a:PlayerAssets)=>({...walletSnapshot(row,now),...energyFields(a),
+ private snapshot(row:RewardPlayer,a:PlayerAssets,now:number) {
+  return ({...walletSnapshot(row,now),...energyFields(a),
    ...this.tools(row),sevenSign:this.state(row,now),
    ...(validSave(row.save)?{highestClearedLevel:row.save.highestClearedLevel,...(row.save.progressRevision?{progressRevision:row.save.progressRevision}:{})}:{})});
+ }
+ /** Pure projection of the authenticated row. Only the normal GET may migrate or write. */
+ loginSnapshot(row:PlayerDoc,now:number) {
+  try {
+   if(!validAssets(row.assets) || Object.keys(this.prepare(row).patch).length) return;
+   const a=recover(row.assets,now);
+   if(a.energy!==row.assets.energy) return;
+   return this.snapshot(row as RewardPlayer,a,now);
+  } catch {
+   // Incomplete or damaged wallet data must not block authentication.
+   return;
+  }
+ }
+ async read(id:string,platform:LoginPlatform) {
+  const now=this.now();
   for(let attempt=0;attempt<3;attempt++) {
    // Validate ownership and document kind before initialization or recovery can write.
    const row=await this.player(id,platform),a=recover(row.assets,now);
    // Preserve card3's read semantics: schedule normalization alone is response-only.
-   if(a.energy===row.assets.energy || await this.players.updateEnergyIfUnchanged(id,row.assets,a))return snapshot(row,a);
+   if(a.energy===row.assets.energy || await this.players.updateEnergyIfUnchanged(id,row.assets,a))return this.snapshot(row,a,now);
   }
   const final=await this.player(id,platform),a=recover(final.assets,now);
-  if(a.energy===final.assets.energy)return snapshot(final,a);
+  if(a.energy===final.assets.energy)return this.snapshot(final,a,now);
   throw new RewardError('INTERNAL');
  }
  private signResponse(row:RewardPlayer,now:number,rewards:AssetReward[]) {
