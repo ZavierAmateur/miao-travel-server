@@ -1,6 +1,7 @@
 import type { LoginPlatform } from "../auth/IdentityProvider.js";
 import { isMissingDocument } from "../infrastructure/persistence/CloudBaseErrors.js";
 import type { CloudBaseCollectionReference } from "../infrastructure/persistence/CloudBaseDatabase.js";
+export const RUN_RECEIPT_LIMIT = 8;
 export const REMOVE_FIELD=Symbol('remove-field');
 export interface PlayerTools {undo: number; refresh: number; hint: number; noAd: number;}
 export interface PlayerAssets {
@@ -8,6 +9,7 @@ export interface PlayerAssets {
   energy: number;
   energyMax: number;
   energyRecoverAt: number;
+  runSeq?: number;
   tools?: PlayerTools;
   adminRevision?: number;
 }
@@ -148,12 +150,16 @@ export class CloudBasePlayers implements PlayersStore {
   }
   async updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean> {
     if (next.energy < 0 || next.energy > 10) throw new Error("ENERGY_INVALID");
+    if (opId && next.runSeq !== undefined && before.runSeq === undefined && this.missingFieldQuery === undefined)
+      throw new Error("RUN_SEQUENCE_INITIALIZATION_UNAVAILABLE");
     if (opId && (!this.commands?.neq || !this.commands?.push)) throw new Error("ENERGY_COMMANDS_UNAVAILABLE");
     const filter = {_id: id, "assets.energy": before.energy, "assets.energyRecoverAt": before.energyRecoverAt,
       ...this.adminRevisionFilter(before.adminRevision),
+      ...(opId && next.runSeq !== undefined ? {"assets.runSeq": before.runSeq ?? this.missingFieldQuery} : {}),
       ...(opId ? {recentOps: this.commands!.neq!(opId)} : {})};
     const patch = {"assets.energy": next.energy, "assets.energyRecoverAt": next.energyRecoverAt,
-      ...(opId ? {recentOps: this.commands!.push!({each: [opId], slice: -8})} : {})};
+      ...(opId && next.runSeq !== undefined ? {"assets.runSeq": next.runSeq} : {}),
+      ...(opId ? {recentOps: this.commands!.push!({each: [opId], slice: -RUN_RECEIPT_LIMIT})} : {})};
     const result = await this.collection.where(filter).update(patch);
     if (result.code || result.updated !== 0 && result.updated !== 1) throw new Error("ENERGY_UPDATE_INVALID");
     return result.updated === 1;
@@ -236,10 +242,11 @@ export class MemoryPlayers implements PlayersStore {
   updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean> {
     const row = this.rows.get(id), current = row?.assets as PlayerAssets | undefined;
     if (!row || !current || current.energy !== before.energy || current.energyRecoverAt !== before.energyRecoverAt || current.adminRevision !== before.adminRevision
-      || (opId && row.recentOps?.includes(opId))) return Promise.resolve(false);
+      || (opId && (row.recentOps?.includes(opId) || current.runSeq !== before.runSeq))) return Promise.resolve(false);
     if (next.energy < 0 || next.energy > 10) return Promise.reject(new Error("ENERGY_INVALID"));
-    row.assets = {...current, energy: next.energy, energyRecoverAt: next.energyRecoverAt};
-    if (opId) row.recentOps = [...(row.recentOps ?? []), opId].slice(-8);
+    row.assets = {...current, energy: next.energy, energyRecoverAt: next.energyRecoverAt,
+      ...(opId && next.runSeq !== undefined ? {runSeq: next.runSeq} : {})};
+    if (opId) row.recentOps = [...(row.recentOps ?? []), opId].slice(-RUN_RECEIPT_LIMIT);
     return Promise.resolve(true);
   }
   updateAdEnergyIfUnchanged(id: string, before: PlayerAssets, reward: PlayerAdEnergy | undefined, next: PlayerAssets, nextReward: PlayerAdEnergy): Promise<boolean> {

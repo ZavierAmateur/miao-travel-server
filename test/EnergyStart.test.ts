@@ -73,3 +73,41 @@ describe('card three protected recovery and energy debit', () => {
         expect((await f.start(randomUUID(),f.token(),'15')).json()).toMatchObject({cost:1,energy:2,energyRecoverAt:now+step-1000});
     });
 });
+
+describe('durable run debit receipts', () => {
+    async function runs(assets: PlayerAssets = initial) {
+        const f = await fixture(assets);
+        const post = (opId: string, runSeq: number, levelId = '6') => f.app.inject({
+            method: 'POST', url: '/v1/runs/start',
+            headers: {'x-miao-wallet-version': '2', authorization: 'Bearer ' + f.token()},
+            payload: {opId, runSeq, levelId}
+        });
+        return {...f, post};
+    }
+    it('returns the current cursor on a refused first run without recording a debit', async () => {
+        const f = await runs({...initial, energy:0, energyRecoverAt:now+step});
+        const r = await f.post(randomUUID(), 1);
+        expect(r.statusCode).toBe(402);
+        expect(r.json()).toMatchObject({code:'INSUFFICIENT_ENERGY', runSeq:0, energy:0});
+        expect((await f.players.getById('p_10000002'))?.recentOps).toBeUndefined();
+    });
+    it('replies to lost acknowledgements and rejects a replay after the eight id window', async () => {
+        const f = await runs(), op = randomUUID();
+        const first = await Promise.all([f.post(op, 1), f.post(op, 1)]);
+        for (const r of first) expect(r.json()).toMatchObject({energy: 9, runSeq: 1});
+        for (let i = 2; i <= 9; i++) expect((await f.post(randomUUID(), i)).statusCode).toBe(200);
+        expect((await f.get()).json()).toMatchObject({energy: 1, runSeq: 9});
+        expect((await f.post(op, 1)).json()).toMatchObject({code: 'RUN_SEQUENCE_STALE', runSeq: 9, energy: 1});
+        expect((await f.get()).json()).toMatchObject({energy: 1, runSeq: 9});
+    });
+    it('serializes competing starts and keeps older clients and free levels safe', async () => {
+        const f = await runs();
+        expect((await f.post(randomUUID(), 0)).statusCode).toBe(400);
+        expect((await f.post(randomUUID(), 1, '5')).json()).toMatchObject({energy: 10, cost: 0});
+        const rs = await Promise.all([f.post(randomUUID(), 1), f.post(randomUUID(), 1)]);
+        expect(rs.map(r => r.statusCode).sort()).toEqual([200, 409]);
+        expect(rs.find(r=>r.statusCode===409)?.json()).toMatchObject({code:'RUN_SEQUENCE_CONFLICT',runSeq:1});
+        expect((await f.start()).json()).toMatchObject({energy: 8, runSeq: 2});
+        expect((await f.post(randomUUID(), 3)).json()).toMatchObject({energy: 7, runSeq: 3});
+    });
+});

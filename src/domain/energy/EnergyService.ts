@@ -1,6 +1,6 @@
 import {allowInitialAssets,requireWallet} from '../gold/WalletModel.js';
 import type { LoginPlatform } from '../../auth/IdentityProvider.js';
-import { initialPlayerAssets, type PlayerAssets, type PlayerDoc, type PlayersStore } from '../../db/players.js';
+import { RUN_RECEIPT_LIMIT, initialPlayerAssets, type PlayerAssets, type PlayerDoc, type PlayersStore } from '../../db/players.js';
 export const ENERGY_INTERVAL = 300000;
 export class EnergyError extends Error {
     constructor(public readonly code: string, public readonly assets?: PlayerAssets) { super(code); }
@@ -10,6 +10,7 @@ export function validAssets(value: unknown): value is PlayerAssets {
         return false;
     const a = value as PlayerAssets;
     return Number.isSafeInteger(a.coins) && a.coins >= 0 && a.energyMax === 10 && Number.isSafeInteger(a.energy) && a.energy >= 0 && a.energy <= 10 && Number.isSafeInteger(a.energyRecoverAt) && (a.energyRecoverAt >= 0 || a.energy < 10)
+        && (a.runSeq === undefined || Number.isSafeInteger(a.runSeq) && a.runSeq >= 0)
         && (a.adminRevision === undefined || Number.isSafeInteger(a.adminRevision) && a.adminRevision >= 0);
 }
 export function recover(a: PlayerAssets, now: number): PlayerAssets {
@@ -26,7 +27,8 @@ export function adminAssetFields(a: PlayerAssets) {
     return a.adminRevision===undefined ? {} : {adminRevision:a.adminRevision};
 }
 export function energyFields(a: PlayerAssets) {
-    return { energy: a.energy, energyMax: a.energyMax, energyRecoverAt: a.energyRecoverAt, ...adminAssetFields(a) };
+    return { energy: a.energy, energyMax: a.energyMax, energyRecoverAt: a.energyRecoverAt, ...adminAssetFields(a),
+        ...(a.runSeq === undefined ? {} : {runSeq: a.runSeq}) };
 }
 export class EnergyService {
     constructor(private players: PlayersStore, private now: () => number = Date.now) { }
@@ -51,13 +53,24 @@ export class EnergyService {
         return row;
     }
     read(id: string, platform: LoginPlatform) { return this.change(id, platform); }
-    start(id: string, platform: LoginPlatform, opId: string) { return this.change(id, platform, opId); }
-    private async change(id: string, platform: LoginPlatform, opId?: string): Promise<PlayerAssets> {
+    start(id: string, platform: LoginPlatform, opId: string, runSeq?: number) { return this.change(id, platform, opId, runSeq); }
+    private async change(id: string, platform: LoginPlatform, opId?: string, runSeq?: number): Promise<PlayerAssets> {
         const now = this.now();
         for (let attempt = 0; attempt < 3; attempt++) {
             const row = await this.player(id, platform), rec = recover(row.assets, now), charge = !!opId && !row.recentOps?.includes(opId);
+            // Once enabled, legacy debits also move the cursor. Within the last eight
+            // accepted starts an absent id proves this operation did not win the race.
+            const prior = rec.runSeq ?? 0;
+            if (charge && runSeq !== undefined && runSeq !== prior + 1) {
+                const recent = runSeq <= prior && prior - runSeq < RUN_RECEIPT_LIMIT;
+                throw new EnergyError(recent ? 'RUN_SEQUENCE_CONFLICT' : 'RUN_SEQUENCE_STALE', rec);
+            }
             const insufficient = charge && rec.energy < 1;
             const next = charge && !insufficient ? { ...rec, energy: rec.energy - 1, energyRecoverAt: rec.energy === rec.energyMax ? now + ENERGY_INTERVAL : rec.energyRecoverAt } : rec;
+            if (charge && !insufficient && (runSeq !== undefined || rec.runSeq !== undefined)) {
+                if (!Number.isSafeInteger(prior + 1)) throw new EnergyError('INTERNAL');
+                next.runSeq = prior + 1;
+            }
             const changed = next.energy !== row.assets.energy || next.energyRecoverAt !== row.assets.energyRecoverAt;
             // A read only persists actual recovered energy; schedule-only normalization stays in the response.
             const gained = rec.energy - row.assets.energy;
