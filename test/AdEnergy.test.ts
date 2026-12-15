@@ -24,6 +24,7 @@ describe('ad energy grant',()=>{
  });
  it('caps at ten, clears recovery when full, and consumes a completed full-energy claim once',async()=>{
   const f=await fixture(9);expect((await f.claim()).json()).toMatchObject({energy:10,energyRecoverAt:0,adEnergyCount:1});
+  expect((await f.row()).assets).toMatchObject({energyFullAt:1800000000000});
   expect((await f.claim('claim-0002')).json()).toMatchObject({energy:10,adEnergyCount:2});
   expect((await f.claim('claim-0002')).json()).toMatchObject({energy:10,adEnergyCount:2});
  });

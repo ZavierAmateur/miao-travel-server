@@ -42,6 +42,7 @@ export class AdEnergyService {
             if (!Number.isSafeInteger(count)) throw new EnergyError('INTERNAL');
             const energy = Math.min(assets.energyMax, assets.energy + this.reward);
             const next = {...assets, energy, energyRecoverAt: energy === assets.energyMax ? 0 : assets.energyRecoverAt};
+            if (assets.energy < assets.energyMax && energy === assets.energyMax) next.energyFullAt = now;
             const reward = {date, count, claimIds: [...(before?.claimIds ?? []), claimId].slice(-AD_ENERGY_WINDOW)};
             if (await this.players.updateAdEnergyIfUnchanged(id, row.assets, before, next, reward)) return reply(next, reward);
         }

@@ -18,8 +18,9 @@ export function registerRunRoutes(app: FastifyInstance, players: PlayersStore, n
             opId?: unknown;
             levelId?: unknown;
             runSeq?: unknown;
+            startedAt?: unknown;
         } | null;
-        if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['opId', 'levelId', 'runSeq'].includes(k)) || Object.keys(request.query ?? {}).length || typeof body.opId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.opId) || typeof body.levelId !== 'string' || !body.levelId.trim() || body.levelId.length > 64)
+        if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !['opId', 'levelId', 'runSeq', 'startedAt'].includes(k)) || Object.keys(request.query ?? {}).length || typeof body.opId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.opId) || typeof body.levelId !== 'string' || !body.levelId.trim() || body.levelId.length > 64)
             return reply.code(400).send({ code: 'REQUEST_INVALID' });
         const runSeq = body.runSeq;
         if (runSeq !== undefined && (typeof runSeq !== 'number' || !Number.isSafeInteger(runSeq) || runSeq <= 0))
@@ -29,7 +30,8 @@ export function registerRunRoutes(app: FastifyInstance, players: PlayersStore, n
             if (/^[1-5]$/.test(body.levelId)) {
                 return { ...energyFields(await energy.read("p_" + identity.playerId, identity.platform)), cost: 0 };
             }
-            return { ...energyFields(await energy.start("p_" + identity.playerId, identity.platform, body.opId.toLowerCase(), runSeq)), cost: 1 };
+            return { ...energyFields(await energy.start("p_" + identity.playerId, identity.platform, body.opId.toLowerCase(), runSeq,
+                typeof body.startedAt === 'number' ? body.startedAt : undefined)), cost: 1 };
         }
         catch (error) {
             if (error instanceof EnergyError && error.assets && (error.code === 'RUN_SEQUENCE_CONFLICT' || error.code === 'RUN_SEQUENCE_STALE'))

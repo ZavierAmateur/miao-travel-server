@@ -1,6 +1,6 @@
 import {createHash} from "node:crypto";
 import type {LoginPlatform} from "../auth/IdentityProvider.js";
-import {type PlayerAssets, type PlayerDoc, type PlayersStore} from "../db/players.js";
+import {energyFullPatch, type PlayerAssets, type PlayerDoc, type PlayersStore} from "../db/players.js";
 import type {AdminAuditRepository} from "../domain/admin/AdminRepositories.js";
 import {ENERGY_INTERVAL, recover, validAssets} from "../domain/energy/EnergyService.js";
 import {requireWallet,MAX_COINS} from "../domain/gold/WalletModel.js";
@@ -166,8 +166,10 @@ export class RebuildAdminAssets {
     const projected = {...recovered, tools, adminRevision:(assets.adminRevision ?? 0) + 1};
     if (asset === "energy") {
       projected.energy = next;
-      if (next === recovered.energyMax) projected.energyRecoverAt = 0;
-      else if (recovered.energy === recovered.energyMax) projected.energyRecoverAt = now + ENERGY_INTERVAL;
+      if (next === recovered.energyMax) {
+        projected.energyRecoverAt = 0;
+        if (recovered.energy < next) projected.energyFullAt = now;
+      } else if (recovered.energy === recovered.energyMax) projected.energyRecoverAt = now + ENERGY_INTERVAL;
     } else if(asset!=="coins") {
       tools[asset] = next;
     }
@@ -175,6 +177,7 @@ export class RebuildAdminAssets {
     before["assets.energy"] = assets.energy;
     before["assets.energyRecoverAt"] = assets.energyRecoverAt;
     patch["assets.adminRevision"] = projected.adminRevision;
+    Object.assign(patch, energyFullPatch(assets, projected));
     if (projected.energy !== assets.energy) patch["assets.energy"] = projected.energy;
     if (projected.energyRecoverAt !== assets.energyRecoverAt) patch["assets.energyRecoverAt"] = projected.energyRecoverAt;
     if (asset === "coins") before["assets.coins"] = assets.coins;

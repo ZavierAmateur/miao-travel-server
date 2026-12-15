@@ -149,3 +149,12 @@ describe('seven-day checkin and common tools',()=>{
   expect((await f.get()).statusCode).toBe(200);
  });
 });
+
+it('a day-two refill establishes a new boundary for delayed starts',async()=>{
+ const now=Date.parse('2026-12-10T15:59:00Z');
+ const f=await fixture(1,{assets:{coins:100,energy:8,energyMax:10,energyRecoverAt:now+120000}});
+ expect((await f.sign()).statusCode).toBe(200);
+ expect((await f.row()).assets).toMatchObject({energy:10,energyFullAt:now});
+ const result=await f.post('/v1/runs/start',{levelId:'8',opId:'00000000-0000-4000-8000-000000000001',runSeq:1,startedAt:now-900000});
+ expect(result.json()).toMatchObject({energy:9,energyRecoverAt:now+300000});
+});

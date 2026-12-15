@@ -1,7 +1,8 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
-import { MemoryPlayers, type PlayerAssets } from '../src/db/players.js';
+import type { CloudBaseCollectionReference } from '../src/infrastructure/persistence/CloudBaseDatabase.js';
+import { CloudBasePlayers, MemoryPlayers, type PlayerAssets } from '../src/db/players.js';
 import { buildLoginApp } from '../src/loginApp.js';
 const now = 1800000000000, step = 300000, initial = { coins: 17, energy: 10, energyMax: 10, energyRecoverAt: 0 };
 const apps: FastifyInstance[] = [];
@@ -109,5 +110,63 @@ describe('durable run debit receipts', () => {
         expect(rs.find(r=>r.statusCode===409)?.json()).toMatchObject({code:'RUN_SEQUENCE_CONFLICT',runSeq:1});
         expect((await f.start()).json()).toMatchObject({energy: 8, runSeq: 2});
         expect((await f.post(randomUUID(), 3)).json()).toMatchObject({energy: 7, runSeq: 3});
+    });
+});
+
+describe('offline recovery on sequenced starts',()=>{
+    const min = 60000;
+    const send = (f: Awaited<ReturnType<typeof fixture>>, runSeq: number | undefined, startedAt: number, opId = randomUUID()) =>
+        f.app.inject({method:'POST',url:'/v1/runs/start',headers:{'x-miao-wallet-version':'2',authorization:'Bearer '+f.token()},
+            payload:{opId,levelId:'8',runSeq,startedAt}});
+    it('persists the recovered boundary with each receipt without extra reads or writes',async()=>{
+        const f=await fixture(), read=vi.spyOn(f.players,'getById'), write=vi.spyOn(f.players,'updateEnergyIfUnchanged');
+        const id=randomUUID();
+        const first=await send(f,1,now-12*min,id);
+        expect(first.statusCode).toBe(200);
+        expect(first.json()).toEqual({energy:10,energyMax:10,energyRecoverAt:0,cost:1,runSeq:1});
+        expect((await send(f,1,now-12*min,id)).json()).toEqual(first.json());
+        expect((await send(f,2,now-11*min)).json()).toMatchObject({energy:10});
+        expect((await send(f,3,now-10*min)).json()).toMatchObject({energy:9,energyRecoverAt:now+3*min,runSeq:3});
+        expect(read).toHaveBeenCalledTimes(4);expect(write).toHaveBeenCalledTimes(3);
+    });
+    it('keeps the exact moment of natural refill across a GET before replay',async()=>{
+        const f=await fixture({...initial,energy:8,energyRecoverAt:now-10*min});
+        expect((await f.get()).json()).toMatchObject({energy:10});
+        expect((await f.players.getById('p_10000002'))?.assets).toMatchObject({energyFullAt:now-step});
+        for(let i=1;i<=2;i++)expect((await send(f,i,now-(13-i)*min)).statusCode).toBe(200);
+        expect((await send(f,3,now-10*min)).json()).toMatchObject({energy:8,energyRecoverAt:now+step,runSeq:3});
+    });
+    it('accepts the eleventh start earned offline',async()=>{
+        const f=await fixture();
+        for(let i=1;i<=10;i++)expect((await send(f,i,now-6*min+i)).statusCode).toBe(200);
+        expect((await send(f,11,now-30000)).json()).toMatchObject({energy:0,energyRecoverAt:now+4*min+1,runSeq:11});
+        expect((await send(f,12,now-1)).statusCode).toBe(402);
+    });
+    it('ignores future, invalid and unsequenced dates and cannot backdate past a refill',async()=>{
+        for(const [seq,time] of [[1,now+1],[1,-1],[undefined,now-10*min]] as const)
+            expect((await send(await fixture(),seq,time)).json()).toMatchObject({energy:9,energyRecoverAt:now+step});
+        const f=await fixture({...initial,energyFullAt:now-min});
+        expect((await send(f,1,now-30*min)).json()).toMatchObject({energy:9,energyRecoverAt:now+4*min});
+    });
+    it('bounds ancient timestamps and serializes full-to-full starts even when the balance stays ten',async()=>{
+        const f=await fixture(), old=now-86400000;
+        const race=await Promise.all([send(f,1,old),send(f,1,old)]);
+        expect(race.map(r=>r.statusCode).sort()).toEqual([200,409]);
+        for(let i=2;i<=10;i++)expect((await send(f,i,old)).json()).toMatchObject({energy:10,runSeq:i});
+        expect((await send(f,11,old)).json()).toMatchObject({energy:9,energyRecoverAt:now+step});
+    });
+    it('writes the recovery time, cursor and receipt in one conditional CloudBase update',async()=>{
+        const writes:{filter:unknown;patch:unknown}[]=[];
+        const collection={where(filter:unknown){return {update(patch:unknown){
+            writes.push({filter,patch});return Promise.resolve({updated:1});
+        }}}} as unknown as CloudBaseCollectionReference;
+        const store=new CloudBasePlayers(collection,'missing',{neq:value=>({neq:value}),push:value=>value});
+        const op=randomUUID(),before={...initial,runSeq:4,energyFullAt:now-step};
+        await store.updateEnergyIfUnchanged('p_10000002',before,{...before,runSeq:5,energyFullAt:now},op);
+        expect(writes).toHaveLength(1);
+        expect(writes[0]).toMatchObject({
+            filter:{'assets.runSeq':4,'assets.energyFullAt':now-step,recentOps:{neq:op}},
+            patch:{'assets.runSeq':5,'assets.energyFullAt':now,recentOps:{each:[op],slice:-8}},
+        });
     });
 });

@@ -64,6 +64,7 @@ describe("重构玩家后台资产调整",()=>{
     expect(energyAdd.json<{data:unknown}>().data).toMatchObject({operation:{before:8,after:9},player:{assets:{energyRecoverAt:now+300000}}});
     const full=await f.adjust("energy",1,revision++,"energy-add-2");
     expect(full.json<{data:unknown}>().data).toMatchObject({operation:{before:9,after:10},player:{assets:{energyRecoverAt:0}}});
+    expect((await f.players.getById(id))?.assets).toMatchObject({energyFullAt:now});
     const energyRemove=await f.adjust("energy",-2,revision++,"energy-sub-1");
     expect(energyRemove.json<{data:unknown}>().data).toMatchObject({operation:{before:10,after:8},player:{assets:{energyRecoverAt:now+300000}}});
     for(const [asset,before] of Object.entries(initialAssets.tools)) {

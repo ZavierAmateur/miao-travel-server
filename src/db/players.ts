@@ -9,9 +9,15 @@ export interface PlayerAssets {
   energy: number;
   energyMax: number;
   energyRecoverAt: number;
+  /** Server-only time at which the last recovery cycle reached the cap. */
+  energyFullAt?: number;
   runSeq?: number;
   tools?: PlayerTools;
   adminRevision?: number;
+}
+export function energyFullPatch(before: PlayerAssets, next: PlayerAssets) {
+  return next.energyFullAt !== undefined && next.energyFullAt !== before.energyFullAt
+    ? {"assets.energyFullAt": next.energyFullAt} : {};
 }
 export function initialPlayerAssets(): PlayerAssets {
   return {coins: 0, energy: 10, energyMax: 10, energyRecoverAt: 0};
@@ -152,12 +158,17 @@ export class CloudBasePlayers implements PlayersStore {
     if (next.energy < 0 || next.energy > 10) throw new Error("ENERGY_INVALID");
     if (opId && next.runSeq !== undefined && before.runSeq === undefined && this.missingFieldQuery === undefined)
       throw new Error("RUN_SEQUENCE_INITIALIZATION_UNAVAILABLE");
+    // A delayed start can consume a point and recover it in the same write.
+    const checkFull = !!opId && next.runSeq !== undefined && before.energy === before.energyMax;
+    if (checkFull && before.energyFullAt === undefined && this.missingFieldQuery === undefined)
+      throw new Error("ENERGY_FULL_CHECK_UNAVAILABLE");
     if (opId && (!this.commands?.neq || !this.commands?.push)) throw new Error("ENERGY_COMMANDS_UNAVAILABLE");
     const filter = {_id: id, "assets.energy": before.energy, "assets.energyRecoverAt": before.energyRecoverAt,
       ...this.adminRevisionFilter(before.adminRevision),
       ...(opId && next.runSeq !== undefined ? {"assets.runSeq": before.runSeq ?? this.missingFieldQuery} : {}),
+      ...(checkFull ? {"assets.energyFullAt": before.energyFullAt ?? this.missingFieldQuery} : {}),
       ...(opId ? {recentOps: this.commands!.neq!(opId)} : {})};
-    const patch = {"assets.energy": next.energy, "assets.energyRecoverAt": next.energyRecoverAt,
+    const patch = {...energyFullPatch(before, next), "assets.energy": next.energy, "assets.energyRecoverAt": next.energyRecoverAt,
       ...(opId && next.runSeq !== undefined ? {"assets.runSeq": next.runSeq} : {}),
       ...(opId ? {recentOps: this.commands!.push!({each: [opId], slice: -RUN_RECEIPT_LIMIT})} : {})};
     const result = await this.collection.where(filter).update(patch);
@@ -171,7 +182,7 @@ export class CloudBasePlayers implements PlayersStore {
       ...(reward === undefined ? {"rewards.adEnergy": this.missingFieldQuery}
         : {"rewards.adEnergy.date": reward.date, "rewards.adEnergy.count": reward.count})};
     const result = await this.collection.where(filter).update({"assets.energy": next.energy,
-      "assets.energyRecoverAt": next.energyRecoverAt, "rewards.adEnergy": nextReward});
+      "assets.energyRecoverAt": next.energyRecoverAt, ...energyFullPatch(before, next), "rewards.adEnergy": nextReward});
     if (result.code || result.updated !== 0 && result.updated !== 1) throw new Error("AD_ENERGY_UPDATE_INVALID");
     return result.updated === 1;
   }
@@ -242,9 +253,11 @@ export class MemoryPlayers implements PlayersStore {
   updateEnergyIfUnchanged(id: string, before: PlayerAssets, next: PlayerAssets, opId?: string): Promise<boolean> {
     const row = this.rows.get(id), current = row?.assets as PlayerAssets | undefined;
     if (!row || !current || current.energy !== before.energy || current.energyRecoverAt !== before.energyRecoverAt || current.adminRevision !== before.adminRevision
-      || (opId && (row.recentOps?.includes(opId) || current.runSeq !== before.runSeq))) return Promise.resolve(false);
+      || (opId && (row.recentOps?.includes(opId) || current.runSeq !== before.runSeq
+        || (before.energy === before.energyMax && current.energyFullAt !== before.energyFullAt)))) return Promise.resolve(false);
     if (next.energy < 0 || next.energy > 10) return Promise.reject(new Error("ENERGY_INVALID"));
     row.assets = {...current, energy: next.energy, energyRecoverAt: next.energyRecoverAt,
+      ...(next.energyFullAt !== undefined ? {energyFullAt: next.energyFullAt} : {}),
       ...(opId && next.runSeq !== undefined ? {runSeq: next.runSeq} : {})};
     if (opId) row.recentOps = [...(row.recentOps ?? []), opId].slice(-RUN_RECEIPT_LIMIT);
     return Promise.resolve(true);
@@ -254,7 +267,8 @@ export class MemoryPlayers implements PlayersStore {
     const previous = row?.rewards?.adEnergy as PlayerAdEnergy | undefined;
     if (!row || !current || current.energy !== before.energy || current.energyRecoverAt !== before.energyRecoverAt || current.adminRevision !== before.adminRevision
       || (reward === undefined ? previous !== undefined : !previous || previous.date !== reward.date || previous.count !== reward.count)) return Promise.resolve(false);
-    row.assets = {...current, energy: next.energy, energyRecoverAt: next.energyRecoverAt};
+    row.assets = {...current, energy: next.energy, energyRecoverAt: next.energyRecoverAt,
+      ...(next.energyFullAt !== undefined && next.energyFullAt !== before.energyFullAt ? {energyFullAt: next.energyFullAt} : {})};
     row.rewards = {...row.rewards, adEnergy: structuredClone(nextReward)};
     return Promise.resolve(true);
   }

@@ -21,7 +21,29 @@ export function recover(a: PlayerAssets, now: number): PlayerAssets {
     if (now < a.energyRecoverAt)
         return { ...a };
     const gained = 1 + Math.floor((now - a.energyRecoverAt) / ENERGY_INTERVAL), energy = Math.min(a.energyMax, a.energy + gained);
-    return { ...a, energy, energyRecoverAt: energy === a.energyMax ? 0 : a.energyRecoverAt + gained * ENERGY_INTERVAL };
+    if (energy === a.energyMax) {
+        const energyFullAt = a.energyRecoverAt + (a.energyMax - a.energy - 1) * ENERGY_INTERVAL;
+        return { ...a, energy, energyRecoverAt: 0, energyFullAt };
+    }
+    return { ...a, energy, energyRecoverAt: a.energyRecoverAt + gained * ENERGY_INTERVAL };
+}
+
+// Below the cap, all spent points share the running recovery schedule. At the
+// cap, each accepted receipt advances the last full time by at least one tick.
+// This also works when another GET has already materialized natural recovery.
+function debit(a: PlayerAssets, now: number, createdAt: number, startedAt?: number): PlayerAssets {
+    if (a.energy < a.energyMax) return { ...a, energy: a.energy - 1 };
+    let start = now;
+    const fullAt = a.energyFullAt ?? createdAt;
+    if (startedAt !== undefined && Number.isSafeInteger(startedAt) && startedAt > 0 && startedAt <= now
+        && Number.isSafeInteger(createdAt) && startedAt >= createdAt
+        && Number.isSafeInteger(fullAt) && fullAt >= createdAt && fullAt <= now) {
+        // Never credit more than one tank of elapsed time, even on a legacy full row.
+        start = Math.max(startedAt, fullAt, now - a.energyMax * ENERGY_INTERVAL);
+    }
+    const due = start + ENERGY_INTERVAL;
+    return due <= now ? { ...a, energyFullAt: due }
+        : { ...a, energy: a.energy - 1, energyRecoverAt: due };
 }
 export function adminAssetFields(a: PlayerAssets) {
     return a.adminRevision===undefined ? {} : {adminRevision:a.adminRevision};
@@ -53,8 +75,10 @@ export class EnergyService {
         return row;
     }
     read(id: string, platform: LoginPlatform) { return this.change(id, platform); }
-    start(id: string, platform: LoginPlatform, opId: string, runSeq?: number) { return this.change(id, platform, opId, runSeq); }
-    private async change(id: string, platform: LoginPlatform, opId?: string, runSeq?: number): Promise<PlayerAssets> {
+    start(id: string, platform: LoginPlatform, opId: string, runSeq?: number, startedAt?: number) {
+        return this.change(id, platform, opId, runSeq, runSeq === undefined ? undefined : startedAt);
+    }
+    private async change(id: string, platform: LoginPlatform, opId?: string, runSeq?: number, startedAt?: number): Promise<PlayerAssets> {
         const now = this.now();
         for (let attempt = 0; attempt < 3; attempt++) {
             const row = await this.player(id, platform), rec = recover(row.assets, now), charge = !!opId && !row.recentOps?.includes(opId);
@@ -66,7 +90,7 @@ export class EnergyService {
                 throw new EnergyError(recent ? 'RUN_SEQUENCE_CONFLICT' : 'RUN_SEQUENCE_STALE', rec);
             }
             const insufficient = charge && rec.energy < 1;
-            const next = charge && !insufficient ? { ...rec, energy: rec.energy - 1, energyRecoverAt: rec.energy === rec.energyMax ? now + ENERGY_INTERVAL : rec.energyRecoverAt } : rec;
+            const next = charge && !insufficient ? debit(rec, now, row.createdAt, startedAt) : rec;
             if (charge && !insufficient && (runSeq !== undefined || rec.runSeq !== undefined)) {
                 if (!Number.isSafeInteger(prior + 1)) throw new EnergyError('INTERNAL');
                 next.runSeq = prior + 1;

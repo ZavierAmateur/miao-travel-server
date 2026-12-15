@@ -1,5 +1,5 @@
 import type {LoginPlatform} from '../../auth/IdentityProvider.js';
-import type {PlayerAssets, PlayerDoc, PlayersStore, PlayerTools} from '../../db/players.js';
+import {energyFullPatch, type PlayerAssets, type PlayerDoc, type PlayersStore, type PlayerTools} from '../../db/players.js';
 import {EnergyError, adminAssetFields, energyFields, recover, validAssets} from '../energy/EnergyService.js';
 import {allowInitialAssets,requireWallet,walletSnapshot,shanghaiDate} from '../gold/WalletModel.js';
 import {validSave} from '../progress/ProgressService.js';
@@ -103,12 +103,18 @@ export class RewardAssetsService {
    const earnedCoins=rewards.filter(r=>r.type===1&&r.id===1).reduce((n,r)=>n+r.count,0);
    const nextSign={progress:Math.min(7,day),lastDate:state.date,firstSevenGot:s.firstSevenGot||first};
    const nextAssets={...a};const energyReward=rewards.find(r=>r.type===1&&r.id===2);
-   if(energyReward){nextAssets.energy=Math.min(a.energyMax,a.energy+energyReward.count);if(nextAssets.energy===a.energyMax)nextAssets.energyRecoverAt=0;}
+   if(energyReward && a.energy<a.energyMax){
+    nextAssets.energy=Math.min(a.energyMax,a.energy+energyReward.count);
+    if(nextAssets.energy===a.energyMax){
+     nextAssets.energyRecoverAt=0;
+     nextAssets.energyFullAt=now;
+    }
+   }
    const delta:Partial<PlayerTools>={};for(const r of rewards)if(r.type===2)delta[r.id===21?'undo':'refresh']=r.count;
    nextAssets.tools=grantTools(a.tools!,delta);
    const before:Record<string,unknown>={'assets.coins':a.coins,'assets.adminRevision':a.adminRevision,'assets.energy':row.assets.energy,'assets.energyRecoverAt':row.assets.energyRecoverAt,'rewards.sevenSign':s,'rewards.toolOps':row.rewards.toolOps};
    for(const key of TOOL_KEYS)before['assets.tools.'+key]=row.assets.tools[key];
-   const patch:Record<string,unknown>={'rewards.sevenSign':nextSign};
+   const patch:Record<string,unknown>={'rewards.sevenSign':nextSign,...energyFullPatch(row.assets,nextAssets)};
    if(nextAssets.energy!==row.assets.energy)patch['assets.energy']=nextAssets.energy;
    if(nextAssets.energyRecoverAt!==row.assets.energyRecoverAt)patch['assets.energyRecoverAt']=nextAssets.energyRecoverAt;
    for(const key of TOOL_KEYS)if(nextAssets.tools[key]!==row.assets.tools[key])patch['assets.tools.'+key]=nextAssets.tools[key];
