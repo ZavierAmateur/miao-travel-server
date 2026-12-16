@@ -13,11 +13,12 @@ import {
   isNumericPlayerId,
   type PlayersStore,
   type PlayerDoc,
+  type PlayerProgress,
   type IdentityDoc,
 } from "../db/players.js";
 import { hashPlatformIdentity } from "../infrastructure/persistence/IdentityHash.js";
 export interface AuthRouteOptions {
-  onLogin?(playerId:string,platform:LoginPlatform):Promise<void>;
+  onLogin?(playerId: string, platform: LoginPlatform, progress: PlayerProgress): void | Promise<void>;
   providers: IdentityProviders;
   players: PlayersStore;
   now?: () => number;
@@ -100,13 +101,16 @@ export function registerAuthRoutes(
         iat: issuedAt,
         exp: expires,
       });
-      await options.onLogin?.(playerId,platform);
       // Project only the authenticated row already read above. Invalid saves must
       // use the normal sync error path, never look like a new player's level 1.
       const save = player!.save;
       const progress = validSave(save)
         ? {highestClearedLevel: save.highestClearedLevel, progressRevision: save.progressRevision ?? 0, saveUpdatedAt: save.saveUpdatedAt}
         : !Object.hasOwn(player!, "save") ? {highestClearedLevel: 0, progressRevision: 0, saveUpdatedAt: 0} : undefined;
+      if (progress) {
+        await options.onLogin?.(playerId, platform, save === undefined
+          ? { ...progress, saveUpdatedAt: player!.createdAt } : progress);
+      }
       const assets = !isNew && request.headers["x-miao-wallet-version"] === "2"
         ? rewards.loginSnapshot(player!, now()) : undefined;
       return { token, playerId, platform, expiresAt: expires * 1000, isNew, progress,

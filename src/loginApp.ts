@@ -4,7 +4,8 @@ import { registerRebuildAdmin, type RebuildAdminOptions } from "./admin/RebuildA
 import {MemoryProfiles,type ProfilesStore} from "./db/profiles.js";
 import type {LevelLeaderboardRepository} from "./domain/leaderboard/LevelLeaderboardRepository.js";
 import {InMemoryLevelLeaderboardRepository} from "./infrastructure/repositories/InMemoryLevelLeaderboardRepository.js";
-import {RebuildLeaderboardService,attemptProjection} from "./domain/leaderboard/RebuildLeaderboardService.js";
+import {scheduleLeaderboardUpdates} from "./domain/leaderboard/scheduleLeaderboardUpdates.js";
+import {RebuildLeaderboardService} from "./domain/leaderboard/RebuildLeaderboardService.js";
 import {registerProfileRoutes} from "./routes/profileRoutes.js";
 import {registerLeaderboardRoutes} from "./routes/leaderboardRoutes.js";
 import { registerProgressRoutes } from "./routes/progressRoutes.js";
@@ -56,7 +57,7 @@ export async function buildLoginApp(
   const profiles=options.profiles??new MemoryProfiles();
   const leaderboard=options.leaderboard??new InMemoryLevelLeaderboardRepository({rebuild:true});
   const ranking=new RebuildLeaderboardService(options.players,profiles,leaderboard);
-  const project=(playerId:string,platform:"wechat"|"douyin")=>attemptProjection(()=>ranking.sync(playerId,platform),()=>app.log.warn("leaderboard projection failed"));
+  const project = scheduleLeaderboardUpdates(ranking, () => app.log.warn("leaderboard projection failed"));
   registerAuthRoutes(app, {...options,onLogin:project});
   registerAssetsRoutes(app, options.players, options.now);
   registerRunRoutes(app, options.players, options.now);

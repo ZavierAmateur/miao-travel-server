@@ -78,7 +78,7 @@ for(const platform of ["wechat","douyin"]) it("returns the current "+platform+" 
  const reads=vi.spyOn(f.players,"getById");
  const next=(await f.login(platform)).json<{playerId:string;token:string;progress:unknown}>();
  expect(next.progress).toEqual(save);
- expect(reads.mock.calls.filter(([id])=>id===key)).toHaveLength(2); // Login and existing leaderboard projection.
+ expect(reads.mock.calls).toEqual([[key]]); // Reuse the authenticated row for leaderboard updates.
  expect(f.app.jwt.verify(next.token)).not.toHaveProperty("progress");
 });
 it("does not return a zero snapshot for corrupt stored progress",async()=>{

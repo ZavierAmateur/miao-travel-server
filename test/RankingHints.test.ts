@@ -1,0 +1,42 @@
+import {expect, it, vi} from "vitest";
+import {scheduleLeaderboardUpdates} from "../src/domain/leaderboard/scheduleLeaderboardUpdates.js";
+
+const saved = {highestClearedLevel: 18, saveUpdatedAt: 10, progressRevision: 13};
+it("hints expire and never suppress a different platform, player, revision or level", async () => {
+  let now = 0;
+  const syncConfirmed = vi.fn(async () => {});
+  const schedule = scheduleLeaderboardUpdates({syncConfirmed}, vi.fn(), () => now);
+  schedule("10000001", "wechat", saved);
+  await Promise.resolve();
+  now = 59999;
+  schedule("10000001", "wechat", saved);
+  expect(syncConfirmed).toHaveBeenCalledTimes(1);
+  now = 60000;
+  schedule("10000001", "wechat", saved);
+  schedule("10000001", "douyin", saved);
+  schedule("10000002", "wechat", saved);
+  schedule("10000001", "wechat", {...saved, progressRevision: 14});
+  schedule("10000001", "wechat", {...saved, progressRevision: 14, highestClearedLevel: 19});
+  expect(syncConfirmed).toHaveBeenCalledTimes(6);
+});
+it("a stalled write expires and a late rejection cannot evict its replacement", async () => {
+  let now = 0;
+  let reject!: (err: Error) => void;
+  const stalled = new Promise<void>((_, fail) => { reject = fail; });
+  const failed = vi.fn();
+  const syncConfirmed = vi.fn(async () => {}).mockReturnValueOnce(stalled);
+  const schedule = scheduleLeaderboardUpdates({syncConfirmed}, failed, () => now);
+  const push = () => schedule("10000001", "wechat", saved);
+  push();
+  now = 4999;
+  push();
+  expect(syncConfirmed).toHaveBeenCalledTimes(1);
+  now = 5000;
+  push();
+  await Promise.resolve();
+  reject(new Error("late"));
+  await Promise.resolve();
+  push();
+  expect(failed).toHaveBeenCalledTimes(1);
+  expect(syncConfirmed).toHaveBeenCalledTimes(2);
+});

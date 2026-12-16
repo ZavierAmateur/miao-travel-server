@@ -510,7 +510,7 @@ it("repeat login reads mapping before player and preserves player data",async()=
  f.rows.get("p_"+data.playerId)!.assets={coins:0,energy:7,energyMax:10,energyRecoverAt:1800000300000};
  f.lookups.length=0;
  expect((await login(f.app)).json<LoginData>()).toMatchObject({playerId:data.playerId,isNew:false});
- expect(f.lookups).toEqual([mapping,"p_"+data.playerId,"p_"+data.playerId]);
+ expect(f.lookups).toEqual([mapping,"p_"+data.playerId]);
  expect(f.rows.get("p_"+data.playerId)!.assets).toEqual({coins:0,energy:7,energyMax:10,energyRecoverAt:1800000300000});
 });
 it.each([{kind:"player"},{playerId:"hash"},{platform:"douyin"},{appId:"other"},{openId:"other"}])("refuses a corrupt identity mapping %j without another player",async patch=>{

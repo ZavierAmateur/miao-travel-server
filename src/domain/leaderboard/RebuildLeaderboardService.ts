@@ -22,13 +22,17 @@ export class RebuildLeaderboardService {
  async sync(playerId:string,platform:LoginPlatform):Promise<void>{
   const p=await this.player(playerId,platform),save=p.save as PlayerProgress|undefined;
   if(save!==undefined&&(!save||!Number.isSafeInteger(save.highestClearedLevel)||save.highestClearedLevel<0||save.highestClearedLevel>99999||!Number.isSafeInteger(save.saveUpdatedAt)||save.saveUpdatedAt<0))throw new Error('SAVE_INVALID');
-  const level=Math.min((save?.highestClearedLevel??0)+1,REBUILD_MAX_LEVEL);
+  return this.syncConfirmed(playerId, platform, save ?? {highestClearedLevel:0, saveUpdatedAt:p.createdAt});
+ }
+ /** Only use the authenticated row or the read-back after a successful conditional write. */
+ async syncConfirmed(playerId:string,platform:LoginPlatform,save:PlayerProgress):Promise<void>{
+  const level=Math.min(save.highestClearedLevel+1,REBUILD_MAX_LEVEL);
   const existing=await this.leaderboard.findByPlayerId(playerId);
   if(existing&&existing.platform!==platform)throw new Error('LEADERBOARD_PLATFORM_INVALID');
   const revision=save?.progressRevision ? {progressRevision:save.progressRevision} : {};
   if(existing&&scoreAlreadyApplied(existing,{level,...revision}))return;
   const profile=await this.profiles.get(playerId);
-  await this.leaderboard.upsertScore({playerId,platform,level,...revision,nickName:profile?.nickName??'',avatarUrl:profile?.avatarUrl??'',updatedAt:save?.saveUpdatedAt??p.createdAt});
+  await this.leaderboard.upsertScore({playerId,platform,level,...revision,nickName:profile?.nickName??'',avatarUrl:profile?.avatarUrl??'',updatedAt:save.saveUpdatedAt});
  }
  updateProfileOnce(playerId:string,profile:ProfileDoc):Promise<void>{return this.leaderboard.updateProfile(playerId,profile);}
  async page(playerId:string,platform:LoginPlatform,offset:number,limit:number){
