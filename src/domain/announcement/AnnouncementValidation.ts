@@ -1,5 +1,5 @@
 import sanitizeHtml from "sanitize-html";
-import { PlatformKind } from "../../config/AppConfig.js";
+import { storedPlatforms, type AnnouncementPlatform } from "./Announcement.js";
 import type { AnnouncementImage, PutAnnouncementInput } from "./Announcement.js";
 import { AnnouncementStatus } from "./Announcement.js";
 import { AnnouncementError } from "./AnnouncementErrors.js";
@@ -24,11 +24,11 @@ export function validateAnnouncementInput(input: PutAnnouncementInput): PutAnnou
   if (!Object.values(AnnouncementStatus).includes(input.status)) invalid("公告状态无效");
   const rawPlatforms: unknown = input.platforms;
   if (!Array.isArray(rawPlatforms) || rawPlatforms.length === 0) invalid("公告至少选择一个平台");
-  const allowedPlatforms: readonly string[] = Object.values(PlatformKind);
+  const allowedPlatforms: readonly string[] = storedPlatforms;
   if ((rawPlatforms as unknown[]).some((platform) => typeof platform !== "string" || !allowedPlatforms.includes(platform))) {
     invalid("公告平台无效");
   }
-  const platforms = [...new Set(rawPlatforms as PlatformKind[])];
+  const platforms = [...new Set(rawPlatforms as AnnouncementPlatform[])];
 
   if (!Number.isInteger(input.sortOrder) || input.sortOrder < -100_000 || input.sortOrder > 100_000) {
     invalid("公告排序值必须是 -100000 至 100000 的整数");
@@ -45,6 +45,7 @@ export function validateAnnouncementInput(input: PutAnnouncementInput): PutAnnou
     images,
     status: input.status,
     platforms,
+    pinned: input.pinned === true,
     sortOrder: input.sortOrder,
     autoPopup: input.autoPopup,
     startsAt: input.startsAt,

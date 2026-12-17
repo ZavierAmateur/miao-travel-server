@@ -1,10 +1,10 @@
-import { PlatformKind } from "../../config/AppConfig.js";
+import { storedPlatforms, type AnnouncementPlatform } from "../../domain/announcement/Announcement.js";
 import { AnnouncementStatus, type Announcement, type AnnouncementImage } from "../../domain/announcement/Announcement.js";
 import type { AnnouncementRepository } from "../../domain/announcement/AnnouncementRepository.js";
 import type { CloudBaseCollectionReference } from "../persistence/CloudBaseDatabase.js";
 import { isMissingDocument } from "../persistence/CloudBaseErrors.js";
 
-const MAX_ANNOUNCEMENTS = 500;
+const PAGE_SIZE = 100;
 
 export class CloudBaseAnnouncementRepository implements AnnouncementRepository {
   constructor(private readonly collection: CloudBaseCollectionReference) {}
@@ -20,14 +20,15 @@ export class CloudBaseAnnouncementRepository implements AnnouncementRepository {
   }
 
   async listAll(): Promise<readonly Announcement[]> {
-    const result = await this.collection.where({})
-      .orderBy("updatedAt", "desc")
-      .limit(MAX_ANNOUNCEMENTS)
-      .get();
-    return result.data.flatMap((value) => {
-      const announcement = toAnnouncement(value);
-      return announcement ? [announcement] : [];
-    });
+    const items: Announcement[] = [];
+    for (let offset = 0; ; offset += PAGE_SIZE) {
+      const result = await this.collection.where({}).orderBy("_id", "asc").skip(offset).limit(PAGE_SIZE).get();
+      for (const value of result.data) {
+        const announcement = toAnnouncement(value);
+        if (announcement) items.push(announcement);
+      }
+      if (result.data.length < PAGE_SIZE) return items;
+    }
   }
 
   async save(announcement: Announcement): Promise<void> {
@@ -60,6 +61,7 @@ function toAnnouncement(value: unknown): Announcement | undefined {
     images,
     status: record.status,
     platforms: record.platforms,
+    pinned: record.pinned === true,
     sortOrder: record.sortOrder,
     autoPopup: record.autoPopup,
     startsAt: record.startsAt,
@@ -83,6 +85,6 @@ function isStatus(value: unknown): value is Announcement["status"] {
   return Object.values(AnnouncementStatus).includes(value as Announcement["status"]);
 }
 
-function isPlatforms(value: unknown): value is readonly PlatformKind[] {
-  return Array.isArray(value) && value.every((item) => Object.values(PlatformKind).includes(item as PlatformKind));
+function isPlatforms(value: unknown): value is readonly AnnouncementPlatform[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string" && storedPlatforms.includes(item));
 }

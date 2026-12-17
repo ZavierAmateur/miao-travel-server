@@ -14,6 +14,7 @@ const origin = "https://admin-test.sujiegame.com";
 const apps: FastifyInstance[] = [];
 afterEach(async () => { await Promise.all(apps.splice(0).map(a => a.close())); });
 async function fixture() {
+  const uploads: string[] = [];
   let clock = 301000;
   const players = new MemoryPlayers(), profiles = new MemoryProfiles();
   const leaderboard = new InMemoryLevelLeaderboardRepository({rebuild:true});
@@ -30,10 +31,17 @@ async function fixture() {
   await auth.ensureBootstrapAdmin("test.admin","correct-test-password","测试管理员");
   const app = await buildLoginApp({players,profiles,jwtSecret:"test-only-secret-0123456789-abcdefghijklmnopqrstuvwxyz",now:()=>clock,leaderboard,
     providers:{wechat:{platform:"wechat",appId:"wx-test",resolve:async()=>({openId:"x"})},douyin:{platform:"douyin",appId:"tt-test",resolve:async()=>({openId:"y"})}},
+    announcementFiles: {
+      config:{enabled:true,secretId:"",secretKey:"",bucket:"test",region:"test",publicBaseUrl:"https://cdn.example"},
+      storage:{
+        upload: async (input:{objectKey:string})=>{uploads.push(input.objectKey);},
+        waitForObject: async (key:string)=>{uploads.push(key);return {sizeBytes:32,contentType:"image/webp"};},
+      },
+    },
     admin:{auth,audits,reader,environment:"test",webOrigin:origin,secureCookie:true}});
   apps.push(app);
   const login = () => app.inject({method:"POST",url:"/admin/v1/auth/login",headers:{origin},payload:{account:"test.admin",password:"correct-test-password"}});
-  return {app,players,row,login,setNow:(value:number)=>{clock=value;}};
+  return {app,players,row,uploads,login,setNow:(value:number)=>{clock=value;}};
 }
 function cookie(value: string | string[] | undefined) { return (Array.isArray(value)?value[0]:value)!.split(";")[0]!; }
 describe("重构测试管理接口",()=>{
@@ -49,7 +57,7 @@ describe("重构测试管理接口",()=>{
     const {app,login}=await fixture(),res=await login();
     expect(res.statusCode).toBe(200);expect(res.headers["set-cookie"]).toContain("miao_admin_test_session=");
     expect(res.headers["set-cookie"]).toContain("Secure");expect(res.headers["set-cookie"]).toContain("HttpOnly");expect(res.headers["set-cookie"]).toContain("SameSite=Strict");
-    expect(res.json<{data:{identity:{permissions:string[]}}}>().data.identity.permissions).toEqual(["player:read","assets:adjust"]);
+    expect(res.json<{data:{identity:{permissions:string[]}}}>().data.identity.permissions).toEqual(["player:read","assets:adjust","config:read","config:write"]);
     const session=cookie(res.headers["set-cookie"]);
     expect((await app.inject({url:"/admin/v1/auth/me",headers:{cookie:session}})).statusCode).toBe(200);
     expect((await app.inject({method:"POST",url:"/admin/v1/auth/logout",headers:{origin,cookie:session}})).statusCode).toBe(200);
@@ -109,5 +117,71 @@ describe("重构测试管理接口",()=>{
     expect(loadRebuildAdminConfig({})).toBeUndefined();
     expect(()=>loadRebuildAdminConfig({ADMIN_ENABLED:"true",APP_ENV:"test"})).toThrow();
     expect(()=>loadRebuildAdminConfig({ADMIN_ENABLED:"true",APP_ENV:"invalid",ADMIN_WEB_ORIGIN:origin,ADMIN_BOOTSTRAP_ACCOUNT:"test.admin",ADMIN_BOOTSTRAP_PASSWORD:"long-password-123"})).toThrow();
+  });
+});
+
+const notice = {
+  title:"旅行",contentHtml:"<p>正文</p>",images:[],status:"published",pinned:false,
+  platforms:["wechat","tiktok","android","ios"],sortOrder:5,autoPopup:true,startsAt:0,endsAt:0,
+};
+const adminPath="/admin/v1/announcements";
+const publicPath="/v1/announcements";
+describe("重构公告",()=>{
+  it("Cocos 本地预览仅可跨域读取公开公告",async()=>{
+    const {app}=await fixture(), local="http://localhost:7456";
+    const list=publicPath+"?platform=wechat";
+    const read=(url:string,from:string)=>app.inject({url,headers:{origin:from}});
+    expect((await read(list,local)).headers["access-control-allow-origin"]).toBe(local);
+    expect((await read(list,"https://foreign.example")).headers["access-control-allow-origin"]).toBeUndefined();
+    expect((await read(adminPath,local)).headers["access-control-allow-origin"]).toBeUndefined();
+  });
+  it("后台使用本环境会话，公共接口按渠道、时间和置顶过滤，调序不会重复提醒",async()=>{
+    const {app,login,setNow}=await fixture();
+    const headers={origin,cookie:cookie((await login()).headers["set-cookie"])};
+    expect((await app.inject(adminPath)).statusCode).toBe(401);
+    expect((await app.inject({method:"POST",url:adminPath,headers:{cookie:headers.cookie},payload:notice})).statusCode).toBe(403);
+    const create = (payload:object)=>app.inject({method:"POST",url:adminPath,headers,payload});
+    expect((await create({...notice,platforms:["other"]})).statusCode).toBe(400);
+    expect((await create({...notice,platforms:[]})).statusCode).toBe(400);
+    const {id}=(await create(notice)).json<{data:{id:string}}>().data;
+    const timed={...notice,title:"重要",pinned:true,sortOrder:-10,startsAt:301001,endsAt:301002};
+    expect((await create(timed)).statusCode).toBe(200);
+    await create({...notice,status:"draft"});
+    const list=async(platform:string)=>(await app.inject(publicPath+"?platform="+platform)).json<{data:{items:{title:string;version:string}[]}}>().data.items;
+    for(const platform of notice.platforms) expect(await list(platform)).toHaveLength(1);
+    expect(await list("douyin")).toEqual([]);
+    expect((await app.inject(publicPath+"/"+id+"?platform=douyin")).statusCode).toBe(404);
+    const before=(await list("wechat"))[0]!.version;
+    expect(before).toBeTruthy();
+    setNow(301001);
+    expect((await list("wechat")).map(i=>i.title)).toEqual(["重要","旅行"]);
+    setNow(301002);
+    const update=(payload:object)=>app.inject({method:"PUT",url:adminPath+"/"+id,headers,payload});
+    expect((await update({...notice,sortOrder:10})).statusCode).toBe(200);
+    expect((await list("wechat"))[0]!.version).toBe(before);
+    await update({...notice,contentHtml:"<p>更新</p><script>bad()</script>"});
+    expect((await list("wechat"))[0]!.version).not.toBe(before);
+    expect((await app.inject(publicPath+"/"+id+"?platform=wechat")).json<{data:{contentHtml:string}}>().data.contentHtml).toBe("<p>更新</p>");
+    const admin=await app.inject({url:adminPath,headers});
+    expect(admin.headers["x-miao-environment"]).toBe("test");
+    expect(admin.json<{data:{platformOptions:{value:string}[]}}>().data.platformOptions.map((o:{value:string})=>o.value)).toEqual(["wechat","douyin","tiktok","android","ios"]);
+    expect((await app.inject({method:"DELETE",url:adminPath+"/"+id,headers})).statusCode).toBe(200);
+    expect(await list("wechat")).toEqual([]);
+  });
+  it("上传仅写当前环境公告年月目录，等待同名 WebP，拒绝跨环境图片",async()=>{
+    const {app,uploads,login}=await fixture();
+    const headers={origin,cookie:cookie((await login()).headers["set-cookie"])};
+    const payload=Buffer.concat([Buffer.from('--sep\r\nContent-Disposition: form-data; name="file"; filename="../x.png"\r\nContent-Type: image/png\r\n\r\n'),Buffer.from("89504e470d0a1a0a","hex"),Buffer.alloc(20000),Buffer.from("\r\n--sep--\r\n")]);
+    const upload=await app.inject({method:"POST",url:adminPath+"/images",headers:{...headers,"content-type":"multipart/form-data; boundary=sep"},payload});
+    expect(upload.statusCode).toBe(200);
+    const {fileId,objectKey,url}=upload.json<{data:{fileId:string;objectKey:string;url:string}}>().data;
+    const base="admin/uploads/test/announcements/1970/01/"+fileId;
+    expect(uploads).toEqual([base+".png",base+".webp"]);
+    expect(objectKey).toBe(base+".webp");
+    expect(url).toBe("https://cdn.example/"+objectKey);
+    const save=(key:string,link:string)=>app.inject({method:"POST",url:adminPath,headers,payload:{...notice,images:[{fileId,objectKey:key,url:link,alt:""}]}});
+    expect((await save(objectKey,url)).statusCode).toBe(200);
+    expect((await save(objectKey.replace("/test/","/production/"),url.replace("/test/","/production/"))).statusCode).toBe(400);
+    expect((await save(objectKey,"https://other.example/"+objectKey)).statusCode).toBe(400);
   });
 });

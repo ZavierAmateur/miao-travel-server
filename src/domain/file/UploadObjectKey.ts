@@ -21,3 +21,17 @@ export function createUploadObjectKey(filename: string, timestamp: number, fileI
   const date = ["year", "month", "day"].map((type) => parts.find((part) => part.type === type)!.value).join("");
   return `admin/uploads/${safeStem}_${date}_${fileId}.${format}`;
 }
+
+export function announcementImageKey(environment: "test" | "production", timestamp: number, fileId: string): string {
+  const parts = uploadDateFormatter.formatToParts(timestamp);
+  const month = ["year", "month"].map(type => parts.find(part => part.type === type)!.value).join("/");
+  return "admin/uploads/" + environment + "/announcements/" + month + "/" + fileId + ".webp";
+}
+
+export function validAnnouncementImage(environment: "test" | "production", baseUrl: string,
+  image: {fileId: string; objectKey: string; url: string}): boolean {
+  const prefix = "admin/uploads/" + environment + "/announcements/";
+  if (!baseUrl || !image.objectKey.startsWith(prefix) || image.url !== baseUrl + "/" + image.objectKey) return false;
+  const match = /^\d{4}\/(?:0[1-9]|1[0-2])\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.webp$/.exec(image.objectKey.slice(prefix.length));
+  return !!match && match[1] === image.fileId;
+}

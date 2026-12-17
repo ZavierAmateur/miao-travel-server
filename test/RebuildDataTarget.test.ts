@@ -6,6 +6,8 @@ describe("fixed independent rebuild collection targets",()=>{
   const test=loadLoginConfig({...valid,APP_ENV:"test"}),formal=loadLoginConfig({...valid,APP_ENV:"production"});
   expect(test.collection).toBe("rebuild_miao_players");
   expect(test.profilesCollection).toBe("rebuild_miao_player_profiles");
+  expect(test.announcementsCollection).toBe("rebuild_miao_announcements");
+  expect(formal.announcementsCollection).toBe("rebuild_miao_production_announcements");
   expect(test.leaderboardCollection).toBe("rebuild_miao_level_leaderboard");
   expect(formal.collection).toBe("rebuild_miao_production_players");
   expect(formal.profilesCollection).toBe("rebuild_miao_production_player_profiles");

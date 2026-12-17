@@ -1,3 +1,6 @@
+import { CloudBaseAnnouncementRepository } from "./infrastructure/repositories/CloudBaseAnnouncementRepository.js";
+import { CosFileStorage } from "./infrastructure/storage/CosFileStorage.js";
+import { loadCosStorageConfig } from "./config/CosStorageConfig.js";
 import { loadRebuildAdminConfig } from "./admin/RebuildAdminConfig.js";
 import { CloudBaseRebuildAdminPlayers } from "./admin/RebuildAdminPlayers.js";
 import type { RebuildAdminOptions } from "./admin/RebuildAdminRoutes.js";
@@ -44,7 +47,15 @@ if (adminConfig) {
   admin = {auth,audits,reader:new CloudBaseRebuildAdminPlayers(database.collection(config.collection),database.command),
     environment:adminConfig.environment,webOrigin:adminConfig.webOrigin,secureCookie:true};
 }
+// 公告图片存储未就绪时，仅上传不可用，游戏和文字公告仍可使用。
+let cos = loadCosStorageConfig({});
+if (admin) {
+  try { cos = loadCosStorageConfig(); }
+  catch { console.warn("公告图片上传已禁用，请检查 COS 配置"); }
+}
 const app = await buildLoginApp({
+  ...(database ? {announcements:new CloudBaseAnnouncementRepository(database.collection(config.announcementsCollection))} : {}),
+  announcementFiles:{config:cos,...(cos.enabled ? {storage:new CosFileStorage(cos)} : {})},
   ...(admin ? {admin} : {}),
   jwtSecret: config.jwtSecret,
   environment: config.environment,

@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import type { PlatformKind } from "../../config/AppConfig.js";
+import { createHash, randomUUID } from "node:crypto";
+import type { AnnouncementPlatform } from "./Announcement.js";
 import { AdminPermission } from "../admin/AdminAccess.js";
 import type { AdminIdentity } from "../admin/AdminAuthService.js";
 import type { AdminAuthService } from "../admin/AdminAuthService.js";
@@ -21,23 +21,37 @@ export interface AnnouncementServiceOptions {
 
 export class AnnouncementService {
   private readonly now: () => number;
+  private feed: {expires: number; pending: ReturnType<AnnouncementService["loadFeed"]>} | undefined;
 
   constructor(private readonly options: AnnouncementServiceOptions) {
     this.now = options.now ?? Date.now;
   }
 
-  async listPublic(query: { readonly platform: PlatformKind; readonly page?: number; readonly pageSize?: number }) {
-    const currentTime = this.now();
-    const records = (await this.options.repository.listAll())
-      .filter((record) => record.status === AnnouncementStatus.Published)
-      .filter((record) => record.platforms.includes(query.platform))
-      .filter((record) => record.startsAt === 0 || record.startsAt <= currentTime)
-      .filter((record) => record.endsAt === 0 || record.endsAt > currentTime)
-      .sort(compareAnnouncements);
-    return paginate(records.map(toPublicListItem), query.page, query.pageSize);
+  // 每个服务实例短暂共享已发布摘要，避免每位玩家进入首页都重新查库并清洗全文。
+  private async loadFeed() {
+    return (await this.options.repository.listAll())
+      .filter(record => record.status === AnnouncementStatus.Published)
+      .sort(compareAnnouncements)
+      .map(record => ({platforms:record.platforms, item:toPublicListItem(record)}));
   }
 
-  async getPublic(id: string, platform: PlatformKind) {
+  async listPublic(query: { readonly platform: AnnouncementPlatform; readonly page?: number; readonly pageSize?: number }) {
+    const started = this.now();
+    if (!this.feed || this.feed.expires <= started) {
+      this.feed = {expires:started + 5000, pending:this.loadFeed()};
+    }
+    const feed = this.feed;
+    const records = await feed.pending.catch((error: unknown) => {
+      if (this.feed === feed) this.feed = undefined;
+      throw error;
+    });
+    const now = this.now();
+    const items = records.filter(({platforms,item}) => platforms.includes(query.platform)
+      && item.startsAt <= now && (!item.endsAt || item.endsAt > now)).map(({item}) => item);
+    return paginate(items, query.page, query.pageSize);
+  }
+
+  async getPublic(id: string, platform: AnnouncementPlatform) {
     const record = await this.options.repository.findById(id);
     if (!record || !isPubliclyVisible(record, platform, this.now())) {
       throw new AnnouncementError("ANNOUNCEMENT_NOT_FOUND", "公告不存在", 404);
@@ -49,7 +63,7 @@ export class AnnouncementService {
     readonly page?: number;
     readonly pageSize?: number;
     readonly status?: Announcement["status"];
-    readonly platform?: PlatformKind;
+    readonly platform?: AnnouncementPlatform;
     readonly keyword?: string;
   }) {
     await this.requirePermission(token, AdminPermission.ConfigRead, "无权查看公告");
@@ -82,6 +96,7 @@ export class AnnouncementService {
       updatedBy: identity.id,
     };
     await this.options.repository.save(record);
+    this.feed = undefined;
     await this.audit(identity, "announcement.create", record, context);
     return record;
   }
@@ -98,6 +113,7 @@ export class AnnouncementService {
       updatedBy: identity.id,
     };
     await this.options.repository.save(record);
+    this.feed = undefined;
     await this.audit(identity, "announcement.update", record, context);
     return record;
   }
@@ -107,6 +123,7 @@ export class AnnouncementService {
     const current = await this.options.repository.findById(id);
     if (!current) throw new AnnouncementError("ANNOUNCEMENT_NOT_FOUND", "公告不存在", 404);
     await this.options.repository.delete(id);
+    this.feed = undefined;
     await this.audit(identity, "announcement.delete", current, context);
     return { deleted: true, id };
   }
@@ -133,20 +150,28 @@ export class AnnouncementService {
 }
 
 function compareAnnouncements(left: Announcement, right: Announcement): number {
-  return right.sortOrder - left.sortOrder || right.updatedAt - left.updatedAt || left.id.localeCompare(right.id);
+  return Number(!!right.pinned) - Number(!!left.pinned) || right.sortOrder - left.sortOrder || right.updatedAt - left.updatedAt || left.id.localeCompare(right.id);
 }
 
-function isPubliclyVisible(record: Announcement, platform: PlatformKind, currentTime: number): boolean {
+function isPubliclyVisible(record: Announcement, platform: AnnouncementPlatform, currentTime: number): boolean {
   return record.status === AnnouncementStatus.Published
     && record.platforms.includes(platform)
     && (record.startsAt === 0 || record.startsAt <= currentTime)
     && (record.endsAt === 0 || record.endsAt > currentTime);
 }
 
+// 只按可见内容生成版本。更换投放渠道、时间或排序不会重复提醒老读者。
+function contentVersion(record: Announcement): string {
+  const content = [record.title, record.contentHtml, record.images.map(image => [image.objectKey, image.alt])];
+  return createHash("sha256").update(JSON.stringify(content)).digest("hex").slice(0, 24);
+}
+
 function toPublicListItem(record: Announcement) {
   return {
     id: record.id,
     title: record.title,
+    pinned: !!record.pinned,
+    version: contentVersion(record),
     summary: announcementSummary(record.contentHtml),
     imageCount: record.images.length,
     autoPopup: record.autoPopup,
@@ -160,6 +185,8 @@ function toPublicDetail(record: Announcement) {
   return {
     id: record.id,
     title: record.title,
+    pinned: !!record.pinned,
+    version: contentVersion(record),
     contentHtml: record.contentHtml,
     images: record.images,
     autoPopup: record.autoPopup,
@@ -173,6 +200,7 @@ function toAdminListItem(record: Announcement) {
   return {
     id: record.id,
     title: record.title,
+    pinned: !!record.pinned,
     status: record.status,
     platforms: record.platforms,
     sortOrder: record.sortOrder,

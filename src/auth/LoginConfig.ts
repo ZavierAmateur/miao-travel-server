@@ -10,6 +10,7 @@ export interface LoginConfig {
   driver: "memory" | "cloudbase-http";
   environment: RebuildEnvironment;
   collection: string;
+  announcementsCollection: string;
   profilesCollection: string;
   leaderboardCollection: string;
   cloudEnv: string;

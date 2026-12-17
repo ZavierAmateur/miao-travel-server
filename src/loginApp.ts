@@ -1,3 +1,8 @@
+import {registerPublicAnnouncements, type AnnouncementFiles} from "./routes/announcementRoutes.js";
+import {AnnouncementService} from "./domain/announcement/AnnouncementService.js";
+import type {AnnouncementRepository} from "./domain/announcement/AnnouncementRepository.js";
+import {InMemoryAnnouncementRepository} from "./infrastructure/repositories/InMemoryAnnouncementRepository.js";
+import {loadCosStorageConfig} from "./config/CosStorageConfig.js";
 import {createHmac} from "node:crypto";
 import type {RebuildEnvironment} from "./db/RebuildDataTarget.js";
 import { registerRebuildAdmin, type RebuildAdminOptions } from "./admin/RebuildAdminRoutes.js";
@@ -18,7 +23,8 @@ import {
   type AuthRouteOptions,
 } from "./routes/authRoutes.js";
 export async function buildLoginApp(
-  options: AuthRouteOptions & { environment?: RebuildEnvironment; jwtSecret: string; logger?: boolean; profiles?:ProfilesStore; leaderboard?:LevelLeaderboardRepository; admin?:RebuildAdminOptions },
+  options: AuthRouteOptions & { environment?: RebuildEnvironment; jwtSecret: string; logger?: boolean; profiles?:ProfilesStore; leaderboard?:LevelLeaderboardRepository; admin?:RebuildAdminOptions;
+    announcements?: AnnouncementRepository; announcementFiles?: AnnouncementFiles },
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger
@@ -64,7 +70,17 @@ export async function buildLoginApp(
   registerProgressRoutes(app, options.players, options.now, project);
   registerProfileRoutes(app,profiles,ranking,options.now);
   registerLeaderboardRoutes(app,ranking);
-  if(options.admin) await registerRebuildAdmin(app,options.admin,profiles,leaderboard,options.players,options.now??Date.now);
+  const now = options.now ?? Date.now;
+  const announcements = new AnnouncementService({
+    repository:options.announcements ?? new InMemoryAnnouncementRepository(), now,
+    ...(options.admin ? {auth:options.admin.auth, audits:options.admin.audits} : {}),
+  });
+  registerPublicAnnouncements(app, announcements);
+  if (options.admin) {
+    if (options.environment && options.admin.environment !== options.environment) throw new Error("ADMIN_ENVIRONMENT_MISMATCH");
+    await registerRebuildAdmin(app,options.admin,profiles,leaderboard,options.players,now,announcements,
+      options.announcementFiles ?? {config:loadCosStorageConfig({})});
+  }
   await app.ready();
   return app;
 }

@@ -5,7 +5,7 @@ import type { AdminAuthService } from "../admin/AdminAuthService.js";
 import type { AdminAuditRepository } from "../admin/AdminRepositories.js";
 import { AdminFileError } from "./AdminFileErrors.js";
 import type { FileStorage, FileStorageMetadata } from "./FileStorage.js";
-import { createUploadObjectKey, uploadOriginalName } from "./UploadObjectKey.js";
+import { announcementImageKey, createUploadObjectKey, uploadOriginalName } from "./UploadObjectKey.js";
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
@@ -15,6 +15,7 @@ export interface AdminFileServiceOptions {
   readonly storage?: FileStorage;
   readonly storageConfig: CosStorageConfig;
   readonly now?: () => number;
+  readonly announcementEnvironment?: "test" | "production";
   readonly createId?: () => string;
 }
 
@@ -45,8 +46,10 @@ export class AdminFileService {
 
     const fileId = this.createId();
     const timestamp = this.now();
-    const sourceObjectKey = createUploadObjectKey(input.filename, timestamp, fileId, detected.extension);
-    const objectKey = createUploadObjectKey(input.filename, timestamp, fileId);
+    const objectKey = this.options.announcementEnvironment
+      ? announcementImageKey(this.options.announcementEnvironment, timestamp, fileId)
+      : createUploadObjectKey(input.filename, timestamp, fileId);
+    const sourceObjectKey = objectKey.slice(0, -4) + detected.extension;
     try {
       await this.options.storage.upload({ objectKey: sourceObjectKey, body: input.body, contentType: detected.contentType });
     } catch {
@@ -56,6 +59,9 @@ export class AdminFileService {
     if (sourceObjectKey !== objectKey) {
       try {
         metadata = await this.options.storage.waitForObject(objectKey);
+        if (this.options.announcementEnvironment && (metadata.contentType !== "image/webp" || !metadata.sizeBytes)) {
+          throw new Error("Invalid WebP output");
+        }
       } catch {
         throw new AdminFileError("FILE_PROCESSING_FAILED", "原图已上传，但尚未确认 WebP 生成，请检查存储桶工作流后重试", 502);
       }

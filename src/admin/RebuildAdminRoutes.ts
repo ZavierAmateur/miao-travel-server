@@ -1,3 +1,7 @@
+import {registerAdminAnnouncements, type AnnouncementFiles} from "../routes/announcementRoutes.js";
+import type {AnnouncementService} from "../domain/announcement/AnnouncementService.js";
+import {AnnouncementError} from "../domain/announcement/AnnouncementErrors.js";
+import {AdminFileError} from "../domain/file/AdminFileErrors.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AdminAuthService, AdminIdentity } from "../domain/admin/AdminAuthService.js";
 import { AdminAuthError } from "../domain/admin/AdminAuthErrors.js";
@@ -22,14 +26,14 @@ export interface RebuildAdminOptions {
   webOrigin: string;
   secureCookie: boolean;
 }
-export async function registerRebuildAdmin(app: FastifyInstance, options: RebuildAdminOptions, profiles: ProfilesStore, leaderboard: LevelLeaderboardRepository, players: PlayersStore, now: () => number): Promise<void> {
+export async function registerRebuildAdmin(app: FastifyInstance, options: RebuildAdminOptions, profiles: ProfilesStore, leaderboard: LevelLeaderboardRepository, players: PlayersStore, now: () => number, announcements: AnnouncementService, files: AnnouncementFiles): Promise<void> {
   const assets = new RebuildAdminAssets(players, options.audits, now);
   const playerData=new RebuildAdminPlayerData(players,options.audits,now);
   const ranking=new RebuildLeaderboardService(players,profiles,leaderboard);
   await app.register(function adminRoutes(admin, _pluginOptions, done) {
     const cookieName = `miao_admin_${options.environment}_session`;
     const attempts = new Map<string,{count:number;until:number}>();
-    const identity = (value: AdminIdentity) => ({...value,permissions:value.permissions.filter(p=>p === AdminPermission.PlayerRead || p === AdminPermission.AssetsAdjust)});
+    const identity = (value: AdminIdentity) => ({...value,permissions:value.permissions.filter(p=>p === AdminPermission.PlayerRead || p === AdminPermission.AssetsAdjust || p === AdminPermission.ConfigRead || p === AdminPermission.ConfigWrite)});
     const token = (request: FastifyRequest) => {
       const raw = request.headers.cookie?.split(";").map(v=>v.trim()).find(v=>v.startsWith(cookieName + "="));
       if (!raw) return undefined;
@@ -51,13 +55,14 @@ export async function registerRebuildAdmin(app: FastifyInstance, options: Rebuil
         return failure(request,reply,403,"ADMIN_ORIGIN_FORBIDDEN","管理请求来源不受信任");
     });
     admin.setErrorHandler((error,request,reply)=>{
-      if (error instanceof AdminAuthError || error instanceof RebuildAssetAdjustmentError) return failure(request,reply,error.statusCode,error.code,error.message);
+      if (error instanceof AdminFileError || error instanceof AnnouncementError || error instanceof AdminAuthError || error instanceof RebuildAssetAdjustmentError) return failure(request,reply,error.statusCode,error.code,error.message);
       const status = (error as {statusCode?:number}).statusCode;
       if (status && status >= 400 && status < 500) return failure(request,reply,status,"ADMIN_REQUEST_INVALID","管理请求参数无效");
       request.log.error({errorName:error instanceof Error ? error.name : "unknown"},"admin request failed");
       return failure(request,reply,500,"ADMIN_INTERNAL","管理服务暂不可用");
     });
-    admin.get("/environment",request=>success(request,{environment:options.environment,service:"miao-user-rebuild",dataModel:"rebuild-v1",capabilities:["player-read","assets-read","progress-read","leaderboard-read","assets-adjust"]}));
+    registerAdminAnnouncements(admin,options,announcements,files,now,token,success);
+    admin.get("/environment",request=>success(request,{environment:options.environment,service:"miao-user-rebuild",dataModel:"rebuild-v1",capabilities:["player-read","assets-read","progress-read","leaderboard-read","assets-adjust","announcements",...(files.storage ? ["announcement-images"] : [])]}));
     admin.post<{Body:{account:string;password:string}}>("/auth/login",{schema:{body:{type:"object",additionalProperties:false,required:["account","password"],properties:{account:{type:"string",minLength:1,maxLength:64},password:{type:"string",minLength:1,maxLength:200}}}}},async(request,reply)=>{
       const time = now();
       for (const [ip,value] of attempts) if (value.until <= time) attempts.delete(ip);
