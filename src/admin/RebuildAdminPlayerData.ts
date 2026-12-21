@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {resetProgress,validSave} from '../domain/progress/ProgressService.js';
 import {createHash} from 'node:crypto';
 import type {LoginPlatform} from '../auth/IdentityProvider.js';
@@ -139,7 +140,7 @@ export class RebuildAdminPlayerData {
     throw stale();
   }
   private async replay(row:PlayerDoc,receipt:Receipt,input:Edit,actor:Actor){
-    if(receipt.adminUserId!==actor.adminUserId || JSON.stringify(receipt.input)!==JSON.stringify(input))throw conflict();
+    if(receipt.adminUserId!==actor.adminUserId || !isDeepStrictEqual(receipt.input,input))throw conflict();
     await this.audit(row.playerId,receipt);return {row,alreadyApplied:true};
   }
   private audit(id:string,r:Receipt){

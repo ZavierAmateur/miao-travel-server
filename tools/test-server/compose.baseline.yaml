@@ -1,0 +1,60 @@
+name: miao-test-import-api
+x-base: &base
+  image: miao-travel-test:dev-5c8099a4a2b8
+  pull_policy: never
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment: &db
+    NODE_ENV: production
+    APP_ENV: test
+    PERSISTENCE_DRIVER: postgres
+    PGHOST: db
+    PGPORT: "5432"
+    PGDATABASE: miao_test_import
+    PGPASSWORD_FILE: /run/secrets/db-password
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  migrate:
+    <<: *base
+    profiles: [migration]
+    group_add: ["65108"]
+    networks: [private]
+    environment:
+      <<: *db
+      PGUSER: miao_test_migrator
+    volumes:
+      - /etc/miao-test/step6-migrator-pg:/run/secrets/db-password:ro
+    command: ["node","dist/db/pg/migrate.js"]
+    healthcheck:
+      disable: true
+  api:
+    <<: *base
+    restart: unless-stopped
+    group_add: ["65107"]
+    networks: [private, outbound]
+    environment:
+      <<: *db
+      PGUSER: miao_test_app
+      ADMIN_ENABLED: "false"
+    volumes:
+      - /etc/miao-test/step6-app-pg:/run/secrets/db-password:ro
+      - /etc/miao-test/step6-app.env:/run/secrets/app.env:ro
+    command: ["node","--env-file=/run/secrets/app.env","dist/server.js"]
+    ports: ["127.0.0.1:3102:3000"]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 6s
+      start_period: 10s
+      retries: 3
+networks:
+  private:
+    external: true
+    name: miao-test-import_private
+  outbound: {}

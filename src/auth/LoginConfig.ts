@@ -7,7 +7,7 @@ export interface LoginConfig {
   ttSecret: string;
   host: string;
   port: number;
-  driver: "memory" | "cloudbase-http";
+  driver: "memory" | "cloudbase-http" | "postgres";
   environment: RebuildEnvironment;
   collection: string;
   announcementsCollection: string;
@@ -47,7 +47,8 @@ export function loadLoginConfig(
   };
   if (Buffer.byteLength(config.jwtSecret) < 32)
     throw new Error("JWT_SECRET must contain at least 32 bytes");
-  if (!["memory", "cloudbase-http"].includes(driver))
+  if (driver === "postgres" && environment !== "test") throw new Error("PostgreSQL requires APP_ENV=test");
+  if (!["memory", "cloudbase-http", "postgres"].includes(driver))
     throw new Error("Invalid persistence driver");
   if (driver === "memory" && env.NODE_ENV === "production")
     throw new Error("Production requires CloudBase");

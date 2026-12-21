@@ -24,6 +24,8 @@ import {
 } from "./routes/authRoutes.js";
 export async function buildLoginApp(
   options: AuthRouteOptions & { environment?: RebuildEnvironment; jwtSecret: string; logger?: boolean; profiles?:ProfilesStore; leaderboard?:LevelLeaderboardRepository; admin?:RebuildAdminOptions;
+    checkPersistence?: () => Promise<void>;
+    closePersistence?: () => Promise<void>;
     announcements?: AnnouncementRepository; announcementFiles?: AnnouncementFiles },
 ): Promise<FastifyInstance> {
   const app = Fastify({
@@ -33,6 +35,7 @@ export async function buildLoginApp(
     bodyLimit: 16384,
     trustProxy: ["127.0.0.1", "::1"],
   });
+  if (options.closePersistence) app.addHook("onClose", options.closePersistence);
   await app.register(jwt, {
     // The historical test key remains valid. Formal signatures have their own context,
     // so accidentally reusing a base secret cannot authenticate a test player in formal.
@@ -53,13 +56,17 @@ export async function buildLoginApp(
       )
       .send({ code: "INTERNAL" });
   });
-  app.get("/health", (_request, reply) =>
-    reply.send({
+  app.get("/health", async (_request, reply) => {
+    if (options.checkPersistence) {
+      try { await options.checkPersistence(); }
+      catch { return reply.code(503).send({status:"unavailable"}); }
+    }
+    return reply.send({
       status: "ok",
       service: "miao-user-rebuild",
       capabilities: ["login", "assets", "energy-start"],
-    }),
-  );
+    });
+  });
   const profiles=options.profiles??new MemoryProfiles();
   const leaderboard=options.leaderboard??new InMemoryLevelLeaderboardRepository({rebuild:true});
   const ranking=new RebuildLeaderboardService(options.players,profiles,leaderboard);

@@ -4,7 +4,7 @@
 
 当前阶段：微信 V1 开发与联调已经收口。已完成微信真实登录、`user` 白名单云存档、冲突/离线/强杀保护、启动配置、微信昵称头像资料、管理端玩家查询、存档诊断/回滚、封禁/解封和脱敏错误日志。简易管理后台按本地内部工具交付，通过 `npm run dev:cloud` 使用，不建设公网静态站点。抖音环境、广告、兑换码和正式灰度观察作为后续独立阶段，不阻塞微信 V1 开发验收。
 
-登录服务可通过 `PERSISTENCE_DRIVER=memory|cloudbase-http` 切换仓储。生产环境禁止使用内存仓储；CloudBase 模式通过官方 JS SDK 的 HTTP API 访问内置文档数据库。平台 openid、unionid 和自有 token 均不以明文写入数据库。
+当前重构服务默认使用 `PERSISTENCE_DRIVER=cloudbase-http`。本地开发可使用 `memory`。测试服新增 `postgres`，建表、运行权限与验证步骤见 [PostgreSQL 测试服接入说明](docs/deployment/PostgreSQL测试服接入说明.md)。
 
 ## 本地运行
 
